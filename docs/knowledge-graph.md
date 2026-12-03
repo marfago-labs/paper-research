@@ -40,7 +40,8 @@ flowchart TD
     G --> M["graph.py standing<br/>citation counts and links from Semantic Scholar"]
     J --> M
     L --> M
-    M --> V["graph.py validate<br/>no entity without links, no paper without authors"]
+    M --> Q["Claude compares the paper's tables and lists<br/>with what is linked, and adds what is missing"]
+    Q --> V["graph.py validate<br/>no entity without links, no paper without authors"]
     V --> N["graph.py dupes<br/>merge, or mark as distinct"]
     N --> O["Short report: what was added,<br/>linked, and decided"]
 ```

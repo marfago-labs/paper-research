@@ -270,6 +270,35 @@ class ReadSkillStatus(unittest.TestCase):
         self.assertIn("skip", line)
 
 
+class ReadSkillExtraction(unittest.TestCase):
+    """The read skill ends an extraction with a comparison against the paper, before the report."""
+
+    def test_the_comparison_comes_before_the_final_check_and_the_report(self):
+        text = read(SKILLS / "read" / "SKILL.md")
+        steps = re.findall(r"^\d+\. \*\*([^:*]+):", text.split("## Extract into the graph")[1], re.M)
+        self.assertEqual(steps[-3:], ["Compare with the paper", "Check", "Report in two or three lines"])
+
+    def test_the_comparison_names_what_to_compare_and_keeps_each_model_version_apart(self):
+        text = read(SKILLS / "read" / "SKILL.md")
+        (step,) = [s for s in text.splitlines() if s.startswith("6. **Compare with the paper:**")]
+        for word in (
+            "baselines",
+            "judge",
+            "tools",
+            "datasets",
+            "contributions",
+            "neighbours",
+            "each version of a model",
+            "compared-with",
+        ):
+            self.assertIn(word, step)
+
+    def test_the_report_says_what_the_comparison_added(self):
+        text = read(SKILLS / "read" / "SKILL.md")
+        (step,) = [s for s in text.splitlines() if s.startswith("8. **Report in two or three lines:**")]
+        self.assertIn("what the comparison added", step)
+
+
 class Docs(unittest.TestCase):
     def test_every_link_in_the_docs_points_to_a_file_and_heading_that_exist(self):
         checked = 0

@@ -958,6 +958,45 @@ class Safety(CommandLineBase):
         self.assertEqual(code, 1)
         self.assertIn("url must be text", err)
 
+    def test_neighbours_show_what_a_paper_is_linked_to_for_the_comparison_with_its_text(self):
+        source = ["--source", "ARXIV:2401.00001, Table 2", "--status", "verified"]
+        self.write(
+            [
+                entity("paper:p", "P"),
+                entity("paper:q", "Q"),
+                entity("model:m32", "Qwen3-32B"),
+                entity("model:m235", "Qwen3-235B"),
+                entity("model:alone", "Alone"),
+            ],
+            [],
+        )
+        for model in ("model:m32", "model:m235"):
+            self.assertEqual(self.run_main("link", "paper:p", "uses", model, *source)[0], 0)
+        self.assertEqual(self.run_main("link", "paper:q", "builds-on", "paper:p", *source)[0], 0)
+        code, out, _ = self.run_main("neighbours", "P")
+        self.assertEqual(code, 0)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "P (paper:p)")
+        # Two versions of a model are two lines, and a link that points at the paper is shown as such.
+        self.assertEqual(len([line for line in lines if "uses" in line]), 2)
+        self.assertIn("Qwen3-32B", out)
+        self.assertIn("Qwen3-235B", out)
+        self.assertEqual(len([line for line in lines if "<- builds-on <- Q" in line]), 1)
+        self.assertNotIn("Alone", out)
+        self.assertEqual(self.run_main("neighbours", "Alone")[1], "Alone (model:alone)\n")
+
+    def test_neighbours_refuse_a_name_that_is_unknown_or_matches_two_entities(self):
+        self.write(
+            [entity("model:a", "Qwen3"), entity("model:b", "Qwen3", distinct_from=["model:a"]), entity("paper:p", "P")],
+            [],
+        )
+        code, out, err = self.run_main("neighbours", "Qwen3")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("matches more than one entity, so use an id: model:a, model:b", err)
+        code, out, err = self.run_main("neighbours", "Qwen")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("no entity matches 'Qwen'", err)
+
     def test_ambiguous_names_need_an_id(self):
         self.write(
             [

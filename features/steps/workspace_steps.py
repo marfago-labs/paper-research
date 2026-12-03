@@ -224,6 +224,11 @@ def names_the_folder(context):
     assert f"no research workspace in '{context.elsewhere}'" in context.result.err, context.result.err
 
 
+@when("I run debug {command}")
+def run_debug(context, command):
+    context.run_script("debug", command.split())
+
+
 @when("init runs in a folder inside the workspace without naming one")
 def init_inside(context):
     context.elsewhere = context.workspace / "notes"
