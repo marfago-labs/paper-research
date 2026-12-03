@@ -6,7 +6,7 @@ Commands: search, paper, fetch, pdf.
 - fetch saves arXiv's HTML version of a paper as Markdown and prints its sections.
 - pdf downloads the PDF, for reading with a tool that handles PDFs.
 Only arxiv.org and export.arxiv.org are contacted. Requests are spaced 3 seconds apart,
-as arXiv asks.
+as arXiv asks. After a 403 or 429 from a host, nothing more is sent to it for a while (see refusal_until).
 Exit codes: 0 success, 1 network or API failure, 2 invalid input,
 3 no HTML version (use pdf instead).
 """
@@ -14,6 +14,7 @@ Exit codes: 0 success, 1 network or API failure, 2 invalid input,
 import argparse
 import contextlib
 import datetime
+import functools
 import json
 import os
 import re
@@ -50,7 +51,13 @@ MAX_BYTES = 50_000_000  # pragma: no mutate
 CACHE_DIR = None
 STATE_NAME = "arxiv-last-request"
 LOCK_WAIT = 60  # pragma: no mutate
-RETRYABLE = {429, 500, 502, 503, 504}
+RETRYABLE = {500, 502, 503, 504}
+# arXiv saying stop: the host is left alone for a while, not asked again. The 15 minutes is a guess, since arXiv
+# publishes no length; each refusal in a row doubles it, and a Retry-After replaces it, up to a day.
+REFUSAL_CODES = {403, 429}
+REFUSAL_SECONDS = 15 * 60  # pragma: no mutate
+REFUSAL_MAX = 24 * 60 * 60  # pragma: no mutate
+REFUSAL_DOUBLINGS = 7  # 15 minutes doubled 7 times is over a day, so more doublings add nothing  # pragma: no mutate
 NS = {
     "a": "http://www.w3.org/2005/Atom",
     "arxiv": "http://arxiv.org/schemas/atom",
@@ -175,13 +182,27 @@ def find_workspace():
     return root
 
 
+@functools.cache  # one answer for the run: the folder doesn't change under a command
+def can_write_in(folder):
+    """Whether a file can be made in this folder, which is made if needed. A sandbox may allow writes in the workspace
+    only, and a folder that exists can still refuse a file."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=folder):
+            return True
+    except OSError:
+        return False
+
+
 def cache_dir():
-    """Where the files that space requests are kept: the workspace's .cache, or the user's own cache outside one, so
-    a search needs no workspace."""
+    """Where the files that space requests, and remember a refusal, are kept: the user's own cache, one for the whole
+    machine, as arXiv sees every workspace and session on it as one client, and a search needs no workspace. Where
+    that folder can't be written, as in a sandbox that allows only the workspace, the workspace's .cache."""
     if CACHE_DIR is not None:
         return CACHE_DIR
+    machine = Path.home() / ".cache" / "paper-research"
     root = nearest_workspace()
-    return Path.home() / ".cache" / "paper-research" if root is None else root / ".cache"
+    return machine if root is None or can_write_in(machine) else root / ".cache"
 
 
 def pace(wait=LOCK_WAIT):
@@ -204,6 +225,80 @@ def pace(wait=LOCK_WAIT):
         raise ApiError(f"can't use '{folder}' to space requests: {err}") from None
 
 
+def refusal_file(url):
+    """The file that holds when arXiv's refusal of this URL's host ends: one per host, as arxiv.org can be up while
+    export.arxiv.org refuses."""
+    host = re.sub(r"[^a-z0-9.-]", "_", (urllib.parse.urlsplit(url).hostname or "unknown").lower())
+    return cache_dir() / f"arxiv-refused-{host}"
+
+
+def refusal_record(url):
+    """(until, streak) as written for this host: when the refusal ends, and how many refusals in a row led to it. (0.0,
+    0) when there is no file, or it doesn't hold exactly those two numbers, so a bad file is no refusal."""
+    try:
+        until, streak = refusal_file(url).read_text(encoding="utf-8").split()
+        return float(until), int(streak)
+    except (OSError, ValueError):
+        return 0.0, 0
+
+
+def refusal_until(url):
+    """The time (seconds since the epoch) until which arXiv's refusal of this host holds, or None. A time further off
+    than a day is cut to a day, so an edited file can't shut a host for good."""
+    until, _ = refusal_record(url)
+    now = time.time()
+    return min(until, now + REFUSAL_MAX) if until > now else None
+
+
+def clock(until):
+    """A time as shown to the user, in UTC, with its date, as a wait can be a day."""
+    return datetime.datetime.fromtimestamp(until, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def refuse_if_asked_to_wait(url):
+    """Raise ApiError, sending nothing, while arXiv's refusal of this host holds."""
+    until = refusal_until(url)
+    if until is not None:
+        host = urllib.parse.urlsplit(url).hostname
+        raise ApiError(
+            f"arXiv refused requests to {host} earlier (HTTP 403 or 429), so nothing was sent. Stop calling arXiv "
+            f"commands that use it and tell the user. It will be tried again after {clock(until)}."
+        )
+
+
+def wait_asked(headers, streak):
+    """Seconds to leave the host alone: a Retry-After written as a whole number, else the usual wait doubled once for
+    each refusal in a row before this one (a small count), never over a day."""
+    value = (headers.get("Retry-After") if headers else None) or ""
+    if re.fullmatch(r"[0-9]{1,9}", value.strip()):
+        return min(int(value), REFUSAL_MAX)
+    return min(REFUSAL_SECONDS * 2**streak, REFUSAL_MAX)
+
+
+def record_refusal(url, err):
+    """Remember that arXiv refused this host, for the time it asked or the usual wait, doubled for each refusal in a
+    row. Returns when the wait ends, or None where it could not be written down, which loses the memory, not the
+    error."""
+    until, streak = refusal_record(url)
+    now = time.time()
+    # A refusal long over starts the count again, and a count in an edited file can't grow without end.
+    streak = min(max(streak, 0), REFUSAL_DOUBLINGS) if until > now - REFUSAL_MAX else 0
+    ends = now + wait_asked(err.headers, streak)
+    try:
+        refusal_file(url).write_text(f"{ends!r} {streak + 1}", encoding="utf-8")
+    except OSError:
+        return None
+    return ends
+
+
+def forget_refusal(url, seen):
+    """arXiv answered this host, so its refusals in a row are over, unless another process has recorded a new one since
+    this request was sent: that record is kept. `seen` is what the record was then."""
+    if refusal_record(url) == seen:
+        with contextlib.suppress(OSError):
+            refusal_file(url).unlink()  # no file is nothing to forget
+
+
 def get(url):
     """Fetch a URL from arXiv and return the body as bytes. A 404 raises NotFound."""
     req = urllib.request.Request(url, headers={"User-Agent": "paper-research-arxiv/1.0"})
@@ -212,9 +307,13 @@ def get(url):
         waited = time.monotonic() - started
         if waited >= DEADLINE:
             raise ApiError(f"gave up on {url} after about {DEADLINE} seconds")
+        refuse_if_asked_to_wait(url)
         pace(min(LOCK_WAIT, DEADLINE - waited))
+        seen = refusal_record(url)
         try:
-            return read_once(req, url, started)
+            body = read_once(req, url, started)
+            forget_refusal(url, seen)
+            return body
         except (urllib.error.URLError, TimeoutError) as err:
             # pragma: no mutate below: attempt never passes MAX_ATTEMPTS - 1, and small ints are shared objects,
             # so `>=` and `is` agree with `==`.
@@ -242,9 +341,17 @@ def failure(err, url, last):
     debuglog.fetch_failed("arxiv", url, err)
     if not isinstance(err, urllib.error.HTTPError):
         return ApiError(f"network failure calling {url}: {err}") if last else None
+    refused = err.code in REFUSAL_CODES
+    ends = record_refusal(url, err) if refused else None
     err.close()
     if err.code == 404:
         return NotFound(f"not found: {url}")
+    if refused:
+        wait = "" if ends is None else f" Nothing more will be sent to that host until {clock(ends)}."
+        return ApiError(
+            f"HTTP {err.code} from {url}: arXiv refused the request.{wait} Stop calling arXiv commands that use it "
+            "and tell the user."
+        )
     if err.code not in RETRYABLE or last:
         return ApiError(f"HTTP {err.code} from {url}")
     return None
@@ -321,13 +428,18 @@ def build_query(args):
     query = args.query.strip()
     if not query:
         raise ValueError("empty query")
-    if not re.search(r"\b(?:ti|au|abs|co|jr|cat|rn|id|all):", query):
+    if is_plain(query):
         query = plain_query(query, "ti" if args.title else "all")
     if args.category:
         query = f"({query}) AND ({' OR '.join(f'cat:{c}' for c in args.category)})"
     if args.since or args.until:
         query = f"({query}) AND {submitted_between(args.since, args.until)}"
     return query
+
+
+def is_plain(query):
+    """True for plain words and "quoted phrases", False for a query that uses arXiv field syntax."""
+    return not re.search(r"\b(?:ti|au|abs|co|jr|cat|rn|id|all):", query)
 
 
 def plain_query(query, field):
@@ -365,6 +477,21 @@ def without_abstract(paper):
     return brief
 
 
+NO_RESULTS_HINT = (
+    "Every plain word must appear. Try fewer words, or join alternatives with OR in field syntax: "
+    "abs:agent OR abs:assistant."
+)
+FILTERS_HINT = " --category, --since and --until narrow the search too."
+
+
+def no_results_hint(args):
+    """What to try after a plain-word search found nothing, or None for a query in field syntax, which the caller wrote
+    on purpose. `OR` works only in field syntax: as a plain word it is required like the others."""
+    if not is_plain(args.query.strip()):
+        return None
+    return NO_RESULTS_HINT + (FILTERS_HINT if args.category or args.since or args.until else "")
+
+
 def cmd_search(args):
     if not 1 <= args.limit <= 200:
         raise ValueError("--limit must be between 1 and 200")
@@ -379,7 +506,11 @@ def cmd_search(args):
     papers, total = parse_feed(get(f"{API}?{urllib.parse.urlencode(params)}"))
     if args.brief:
         papers = [without_abstract(paper) for paper in papers]
-    return {"query": params["search_query"], "total": total, "papers": papers}
+    result = {"query": params["search_query"], "total": total, "papers": papers}
+    hint = None if papers else no_results_hint(args)
+    if hint:
+        result["hint"] = hint
+    return result
 
 
 def cmd_paper(args):

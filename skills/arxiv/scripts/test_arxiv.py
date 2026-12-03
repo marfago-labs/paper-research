@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import email.message
 import io
 import json
 import os
@@ -110,7 +111,14 @@ class Ids(unittest.TestCase):
 
 class Network(unittest.TestCase):
     def setUp(self):
-        for patcher in (mock.patch.object(arxiv.time, "sleep"), mock.patch.object(arxiv, "pace")):
+        folder = tempfile.TemporaryDirectory()  # a refusal recorded by one test must not reach the next
+        self.addCleanup(folder.cleanup)
+        self.cache = Path(folder.name)
+        for patcher in (
+            mock.patch.object(arxiv.time, "sleep"),
+            mock.patch.object(arxiv, "pace"),
+            mock.patch.object(arxiv, "CACHE_DIR", self.cache),
+        ):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -195,14 +203,14 @@ class Network(unittest.TestCase):
             self.assertEqual(arxiv.get("https://arxiv.org/x"), b"ok")
         self.assertEqual(opener.open.call_count, 3)
 
-    def test_retries_every_busy_or_failing_status_and_nothing_else(self):
-        for code in (429, 500, 502, 503, 504):
+    def test_retries_every_failing_server_status_and_nothing_else(self):
+        for code in (500, 502, 503, 504):
             opener = mock.Mock()
             opener.open.side_effect = [http_error(code), response(b"ok")]
             with mock.patch.object(arxiv, "OPENER", opener):
                 self.assertEqual(arxiv.get("https://arxiv.org/x"), b"ok", code)
             self.assertEqual(opener.open.call_count, 2, code)
-        for code in (400, 401, 403, 501):
+        for code in (400, 401, 501):
             opener = mock.Mock()
             opener.open.side_effect = [http_error(code)]
             with mock.patch.object(arxiv, "OPENER", opener):
@@ -349,6 +357,52 @@ class Pacing(unittest.TestCase):
             arxiv.pace()
         self.assertTrue((nested / arxiv.STATE_NAME).is_file())
 
+    def test_a_workspace_falls_back_to_its_own_cache_where_the_machine_cache_cannot_be_written(self):
+        for case, spoil in (("a file in the way", True), ("a folder that refuses files", False)):
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as root:
+                home, root = Path(tmp).resolve(), Path(root).resolve()
+                machine = home / ".cache" / "paper-research"
+                if spoil:
+                    machine.parent.mkdir(parents=True)
+                    machine.write_text("a file", encoding="utf-8")
+                refuses_files = mock.patch.object(arxiv.tempfile, "TemporaryFile", side_effect=PermissionError)
+                with (
+                    mock.patch.object(arxiv, "nearest_workspace", return_value=root),
+                    mock.patch.object(arxiv, "CACHE_DIR", None),
+                    mock.patch.object(arxiv.Path, "home", return_value=home),
+                    contextlib.nullcontext() if spoil else refuses_files,
+                ):
+                    self.assertEqual(arxiv.cache_dir(), root / ".cache")
+                    arxiv.pace()
+                self.assertTrue((root / ".cache" / arxiv.STATE_NAME).is_file())
+
+    def test_the_machine_cache_is_tried_once_for_a_run_not_on_every_call(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as root:
+            with (
+                mock.patch.object(arxiv, "nearest_workspace", return_value=Path(root)),
+                mock.patch.object(arxiv, "CACHE_DIR", None),
+                mock.patch.object(arxiv.Path, "home", return_value=Path(tmp)),
+                mock.patch.object(arxiv.tempfile, "TemporaryFile", wraps=tempfile.TemporaryFile) as tried,
+            ):
+                for _ in range(3):
+                    arxiv.cache_dir()
+            tried.assert_called_once()
+
+    def test_outside_a_workspace_an_unwritable_machine_cache_is_still_the_one_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            (home / ".cache").mkdir()
+            (home / ".cache" / "paper-research").write_text("a file", encoding="utf-8")
+            with (
+                mock.patch.object(arxiv, "nearest_workspace", return_value=None),
+                mock.patch.object(arxiv, "CACHE_DIR", None),
+                mock.patch.object(arxiv.Path, "home", return_value=home),
+            ):
+                self.assertEqual(arxiv.cache_dir(), home / ".cache" / "paper-research")
+                with self.assertRaises(arxiv.ApiError) as stopped:
+                    arxiv.pace()
+            self.assertIn("to space requests", str(stopped.exception))
+
     def test_a_cache_folder_that_cannot_be_used_stops_the_request_with_a_message(self):
         blocker = self.cache.parent / "blocker"
         blocker.write_text("a file, not a folder", encoding="utf-8")
@@ -417,8 +471,6 @@ class Workspace(unittest.TestCase):
             nested.mkdir(parents=True)
             with mock.patch.object(arxiv.Path, "cwd", return_value=nested):
                 self.assertEqual(arxiv.find_workspace(), root)
-                with mock.patch.object(arxiv, "CACHE_DIR", None):
-                    self.assertEqual(arxiv.cache_dir(), root / ".cache")
 
     def test_refuses_to_guess_when_there_is_no_workspace(self):
         here = Path("/somewhere/else").resolve()
@@ -445,17 +497,19 @@ class Workspace(unittest.TestCase):
                 self.assertEqual(arxiv.find_workspace(), root)
                 self.assertEqual(arxiv.checked_out(str(root / "research" / "a.json")), root / "research" / "a.json")
 
-    def test_requests_are_spaced_from_the_users_cache_outside_a_workspace(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp).resolve()
-            with (
-                mock.patch.object(arxiv, "nearest_workspace", return_value=None),
-                mock.patch.object(arxiv, "CACHE_DIR", None),
-                mock.patch.object(arxiv.Path, "home", return_value=home),
-            ):
-                self.assertEqual(arxiv.cache_dir(), home / ".cache" / "paper-research")
-                arxiv.pace()
-            self.assertTrue((home / ".cache" / "paper-research" / arxiv.STATE_NAME).is_file())
+    def test_requests_are_spaced_from_the_users_cache_in_a_workspace_and_outside_one(self):
+        for case in ("in", "outside"):
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as root:
+                home = Path(tmp).resolve()
+                with (
+                    mock.patch.object(arxiv, "nearest_workspace", return_value=Path(root) if case == "in" else None),
+                    mock.patch.object(arxiv, "CACHE_DIR", None),
+                    mock.patch.object(arxiv.Path, "home", return_value=home),
+                ):
+                    self.assertEqual(arxiv.cache_dir(), home / ".cache" / "paper-research")
+                    arxiv.pace()
+                self.assertTrue((home / ".cache" / "paper-research" / arxiv.STATE_NAME).is_file())
+                self.assertEqual(list(Path(root).iterdir()), [])  # the workspace gets no .cache of its own
 
     def test_outside_a_workspace_a_result_is_saved_only_in_a_temporary_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -566,6 +620,40 @@ class Commands(unittest.TestCase):
         for limit in (0, 201):
             with self.assertRaises(ValueError):
                 arxiv.cmd_search(mock.Mock(query="x", limit=limit, sort="relevance"))
+
+    def search(self, feed, **given):
+        args = mock.Mock(query="agent", title=False, category=None, since=None, until=None, sort="relevance", limit=5)
+        for name, value in given.items():
+            setattr(args, name, value)
+        with mock.patch.object(arxiv, "get", return_value=feed.encode()):
+            return arxiv.cmd_search(args)
+
+    def test_a_plain_search_with_no_results_says_what_to_try_and_one_with_results_does_not(self):
+        empty = FEED.format(total=0).split("<entry>")[0] + "</feed>"
+        nothing = self.search(empty)
+        self.assertEqual((nothing["papers"], nothing["total"]), ([], 0))
+        self.assertIn("fewer words", nothing["hint"])
+        self.assertIn("abs:agent OR abs:assistant", nothing["hint"])
+        self.assertNotIn("--category", nothing["hint"])
+        self.assertNotIn("hint", self.search(FEED.format(total=7)))
+
+    def test_the_hint_never_sends_a_title_search_back_to_titles_and_names_the_filters_only_when_given(self):
+        empty = FEED.format(total=0).split("<entry>")[0] + "</feed>"
+        self.assertNotIn("--title", self.search(empty, title=True)["hint"])
+        for filters in ({"category": ["cs.AI"]}, {"since": "2026-01-01"}, {"until": "2026-02-01"}):
+            with self.subTest(filters):
+                self.assertIn("--category, --since and --until", self.search(empty, **filters)["hint"])
+
+    def test_a_query_in_field_syntax_gets_no_hint_because_its_words_are_not_all_required(self):
+        empty = FEED.format(total=0).split("<entry>")[0] + "</feed>"
+        for query in ('ti:"code review" AND abs:agent', "abs:agent OR abs:assistant", "all:agent"):
+            with self.subTest(query):
+                self.assertNotIn("hint", self.search(empty, query=query))
+
+    def test_or_between_plain_words_is_a_required_word_so_only_field_syntax_joins_alternatives(self):
+        self.assertTrue(arxiv.is_plain("agent OR assistant"))
+        self.assertEqual(arxiv.plain_query("agent OR assistant", "all"), "all:agent AND all:OR AND all:assistant")
+        self.assertFalse(arxiv.is_plain("abs:agent OR abs:assistant"))
 
     def test_paper(self):
         with mock.patch.object(arxiv, "get", return_value=FEED.format(total=2).encode()):
@@ -1473,6 +1561,262 @@ class Cli(unittest.TestCase):
         self.assertEqual(stopped.exception.code, 2)
 
 
+class Refusals(unittest.TestCase):
+    """After a 403 or 429 from a host, nothing more is sent to it for a while, in any process that shares the folder."""
+
+    EXPORT, SITE = "https://export.arxiv.org/api/query?search_query=all:secret", "https://arxiv.org/html/2401.00001"
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cache = Path(folder.name)
+        self.now = [1_000_000.0]
+        pace = mock.patch.object(arxiv, "pace")
+        for patcher in (
+            mock.patch.object(arxiv.time, "sleep"),
+            pace,
+            mock.patch.object(arxiv, "CACHE_DIR", self.cache),
+            mock.patch.object(arxiv.time, "time", lambda: self.now[0]),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.pace = arxiv.pace
+
+    def refused(self, url, code, headers=None):
+        """One request that arXiv refuses. Returns the opener, to count what was sent."""
+        sent = email.message.Message()  # what a real response carries: header names match in any letter case
+        for name, value in (headers or {}).items():
+            sent[name] = value
+        opener = mock.Mock()
+        opener.open.side_effect = urllib.error.HTTPError(url, code, "error", sent, io.BytesIO(b""))
+        with mock.patch.object(arxiv, "OPENER", opener), self.assertRaises(arxiv.ApiError) as caught:
+            arxiv.get(url)
+        self.last_error = str(caught.exception)
+        return opener
+
+    def forget(self, url):
+        arxiv.refusal_file(url).unlink()
+
+    def sends(self, url):
+        """Whether a request to this URL is sent now (the opener is asked) or refused locally."""
+        opener = mock.Mock()
+        opener.open.return_value = response(b"ok")
+        with mock.patch.object(arxiv, "OPENER", opener):
+            with contextlib.suppress(arxiv.ApiError):
+                arxiv.get(url)
+        return opener.open.call_count == 1
+
+    def test_a_403_or_a_429_is_asked_once_not_retried_and_says_to_stop(self):
+        for code in (403, 429):
+            with self.subTest(code):
+                self.assertEqual(self.refused(self.SITE, code).open.call_count, 1)
+                self.assertIn(f"HTTP {code}", self.last_error)
+                self.assertIn("Stop calling arXiv commands", self.last_error)
+                self.assertIn(
+                    "until 1970-01-12 14:01 UTC", self.last_error
+                )  # the first error says when, as later ones do
+                self.forget(self.SITE)
+
+    def test_the_next_call_to_the_host_is_refused_without_sending_anything(self):
+        self.refused(self.EXPORT, 403)
+        opener = mock.Mock()
+        with mock.patch.object(arxiv, "OPENER", opener), self.assertRaises(arxiv.ApiError) as caught:
+            arxiv.get(self.EXPORT)
+        opener.open.assert_not_called()
+        self.pace.assert_called_once()  # the first request's; the refused call neither waits nor stamps the time
+        message = str(caught.exception)
+        self.assertIn("export.arxiv.org", message)
+        self.assertIn("nothing was sent", message)
+        self.assertIn(
+            "after 1970-01-12 14:01 UTC", message
+        )  # 1,000,000 s is 13:46:40 UTC on 12 Jan 1970, so the wait ends at 14:01
+        self.assertNotIn("secret", message)  # the search words are not repeated
+
+    def test_the_refusal_belongs_to_the_host_that_refused(self):
+        self.refused(self.EXPORT, 403)
+        self.assertFalse(self.sends(self.EXPORT))
+        self.assertTrue(self.sends(self.SITE), "arxiv.org may be up while the API refuses")
+        self.refused(self.SITE, 429)
+        self.assertFalse(self.sends(self.SITE))
+
+    def test_the_refusal_ends_by_itself_after_a_quarter_of_an_hour(self):
+        self.refused(self.EXPORT, 403)
+        self.now[0] += arxiv.REFUSAL_SECONDS - 1
+        self.assertFalse(self.sends(self.EXPORT))
+        self.now[0] += 1
+        self.assertTrue(self.sends(self.EXPORT))
+
+    def test_each_refusal_in_a_row_doubles_the_wait_up_to_a_day(self):
+        waits = []
+        for _ in range(12):
+            self.refused(self.EXPORT, 403)
+            waits.append(arxiv.refusal_until(self.EXPORT) - self.now[0])
+            self.now[0] = arxiv.refusal_until(self.EXPORT)  # the wait is over, so the next request is sent
+        minutes = [int(wait // 60) for wait in waits]
+        self.assertEqual(minutes[:7], [15, 30, 60, 120, 240, 480, 960])
+        self.assertEqual(minutes[7:], [1440] * 5)
+        self.assertEqual(arxiv.refusal_record(self.EXPORT)[1], arxiv.REFUSAL_DOUBLINGS + 1)  # the count stops growing
+
+    def test_an_answer_from_the_host_ends_the_run_of_refusals(self):
+        self.refused(self.EXPORT, 403)
+        self.now[0] = arxiv.refusal_until(self.EXPORT)
+        self.refused(self.EXPORT, 403)
+        self.now[0] = arxiv.refusal_until(self.EXPORT)
+        self.assertTrue(self.sends(self.EXPORT))
+        self.assertFalse(arxiv.refusal_file(self.EXPORT).exists())
+        self.refused(self.EXPORT, 403)
+        self.assertEqual(arxiv.refusal_until(self.EXPORT), self.now[0] + arxiv.REFUSAL_SECONDS)
+
+    def test_a_refusal_that_ended_a_day_ago_or_more_starts_the_count_again(self):
+        self.refused(self.EXPORT, 403)
+        self.refused_again_after(arxiv.REFUSAL_MAX)
+        self.assertEqual(arxiv.refusal_until(self.EXPORT), self.now[0] + arxiv.REFUSAL_SECONDS)
+        self.refused_again_after(arxiv.REFUSAL_MAX - 1)  # but one that ended a day less a second ago still counts
+        self.assertEqual(arxiv.refusal_until(self.EXPORT), self.now[0] + 2 * arxiv.REFUSAL_SECONDS)
+        self.refused_again_after(arxiv.REFUSAL_MAX + 1)  # and one that ended longer ago does not
+        self.assertEqual(arxiv.refusal_until(self.EXPORT), self.now[0] + arxiv.REFUSAL_SECONDS)
+
+    def refused_again_after(self, seconds):
+        self.now[0] = arxiv.refusal_record(self.EXPORT)[0] + seconds
+        self.refused(self.EXPORT, 403)
+
+    def test_a_wait_arxiv_asked_for_is_kept_as_asked_and_not_doubled(self):
+        self.refused(self.EXPORT, 403)
+        self.now[0] = arxiv.refusal_until(self.EXPORT)
+        self.refused(self.EXPORT, 429, {"retry-after": "120"})  # in lower case, as some servers write it
+        self.assertEqual(arxiv.refusal_until(self.EXPORT), self.now[0] + 120)
+
+    def test_a_count_in_an_edited_file_never_makes_the_wait_longer_than_a_day_or_shorter_than_usual(self):
+        path = self.cache / "arxiv-refused-export.arxiv.org"
+        day = arxiv.REFUSAL_MAX
+        for count, wait in (("-3", 900), ("3", 7200), ("99999999999", day)):
+            with self.subTest(count[:20]):
+                path.write_text(f"{self.now[0] - 1!r} {count}", encoding="utf-8")
+                self.refused(self.EXPORT, 403)
+                self.assertEqual(arxiv.refusal_until(self.EXPORT) - self.now[0], wait)
+
+    def test_a_refusal_in_one_workspace_stops_the_others_on_the_machine(self):
+        with (
+            tempfile.TemporaryDirectory() as home,
+            tempfile.TemporaryDirectory() as first,
+            tempfile.TemporaryDirectory() as second,
+        ):
+            (Path(home) / ".cache" / "paper-research").mkdir(parents=True)  # pace() makes it, and is mocked here
+            with (
+                mock.patch.object(arxiv, "CACHE_DIR", None),
+                mock.patch.object(arxiv.Path, "home", return_value=Path(home)),
+            ):
+                with mock.patch.object(arxiv, "nearest_workspace", return_value=Path(first)):
+                    self.refused(self.EXPORT, 403)
+                with mock.patch.object(arxiv, "nearest_workspace", return_value=Path(second)):
+                    self.assertFalse(self.sends(self.EXPORT))
+                with mock.patch.object(arxiv, "nearest_workspace", return_value=None):  # nor a folder with none
+                    self.assertFalse(self.sends(self.EXPORT))
+            self.assertTrue((Path(home) / ".cache" / "paper-research" / "arxiv-refused-export.arxiv.org").is_file())
+            self.assertEqual(list(Path(first).iterdir()) + list(Path(second).iterdir()), [])  # nothing left in either
+
+    def test_a_wait_that_ends_on_another_day_names_the_day(self):
+        self.refused(self.EXPORT, 429, {"Retry-After": str(arxiv.REFUSAL_MAX)})
+        self.assertIn("until 1970-01-13 13:46 UTC", self.last_error)  # 12 Jan 13:46 plus a day
+
+    def test_a_late_answer_keeps_any_refusal_another_process_recorded_meanwhile(self):
+        path = arxiv.refusal_file(self.EXPORT)
+        now = self.now[0]
+        # What the request finds (none, or an old record), and what another session writes while it is out: a later
+        # record, or one that sorts lower.
+        for found, written in ((None, f"{now + 600!r} 3"), (f"{now - 10!r} 2", f"{now - 20!r} 1")):
+            with self.subTest(written):
+                path.unlink(missing_ok=True)
+                if found:
+                    path.write_text(found, encoding="utf-8")
+
+                def slow_answer(*_args, _written=written, **_kwargs):
+                    path.write_text(_written, encoding="utf-8")
+                    return response(b"ok")
+
+                opener = mock.Mock()
+                opener.open.side_effect = slow_answer
+                with mock.patch.object(arxiv, "OPENER", opener):
+                    self.assertEqual(arxiv.get(self.EXPORT), b"ok")
+                self.assertEqual(path.read_text(encoding="utf-8"), written)
+
+    def test_a_retry_after_in_whole_seconds_sets_the_wait_and_it_is_never_over_a_day(self):
+        for asked, held in (("120", 120), (" 30 ", 30), ("86400", 86400), ("86401", 86400), ("999999999", 86400)):
+            with self.subTest(asked):
+                self.refused(self.EXPORT, 429, {"Retry-After": asked})
+                self.assertEqual(arxiv.refusal_until(self.EXPORT), self.now[0] + held)
+                self.forget(self.EXPORT)
+
+    def test_a_retry_after_that_is_not_a_whole_number_of_seconds_means_the_usual_wait(self):
+        # A date, a fraction, a sign, an empty value, other scripts' digits, and a number too long to trust.
+        for asked in ("Wed, 21 Oct 2026 07:28:00 GMT", "1.5", "-5", "", "٣٠", "1" * 12):
+            with self.subTest(asked):
+                self.refused(self.EXPORT, 429, {"Retry-After": asked})
+                self.assertEqual(arxiv.refusal_until(self.EXPORT), self.now[0] + arxiv.REFUSAL_SECONDS)
+                self.forget(self.EXPORT)
+
+    def test_a_retry_after_of_zero_asks_for_no_wait(self):
+        self.refused(self.EXPORT, 429, {"Retry-After": "0"})
+        self.assertIsNone(arxiv.refusal_until(self.EXPORT))
+        self.assertTrue(self.sends(self.EXPORT))
+
+    def test_a_refusal_file_that_is_damaged_or_edited_never_shuts_a_host_for_good(self):
+        path = self.cache / "arxiv-refused-export.arxiv.org"
+        now = self.now[0]
+        # Not the two numbers that are written: no record at all.
+        for text in ("garbage 1", f"{now + 60!r}", f"{now + 60!r} x"):
+            with self.subTest(text):
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(arxiv.refusal_record(self.EXPORT), (0.0, 0))
+                self.assertIsNone(arxiv.refusal_until(self.EXPORT))
+        # Two numbers: a refusal only while it lasts, and never for more than a day.
+        for text, expected in (
+            ("nan 1", None),
+            (f"{now - 1!r} 1", None),
+            (f"{now!r} 1", None),
+            (f"{now + 60!r} 1", now + 60),
+            ("1e18 1", now + arxiv.REFUSAL_MAX),
+            ("inf 1", now + arxiv.REFUSAL_MAX),
+        ):
+            with self.subTest(text):
+                path.write_text(text, encoding="utf-8")
+                self.assertEqual(arxiv.refusal_until(self.EXPORT), expected)
+        path.unlink()
+        self.assertEqual(arxiv.refusal_record(self.EXPORT), (0.0, 0))  # no file
+        path.mkdir()  # a folder where the file should be: unreadable, so no refusal
+        self.assertEqual(arxiv.refusal_record(self.EXPORT), (0.0, 0))
+        self.assertIsNone(arxiv.refusal_until(self.EXPORT))
+        self.assertTrue(self.sends(self.EXPORT))
+
+    def test_a_cache_folder_that_cannot_be_written_loses_the_memory_but_not_the_error(self):
+        blocker = self.cache / "file"
+        blocker.write_text("x", encoding="utf-8")
+        with mock.patch.object(arxiv, "CACHE_DIR", blocker / "inside"):
+            self.refused(self.EXPORT, 403)
+            self.assertIn("HTTP 403", self.last_error)
+            self.assertIn("Stop calling arXiv commands", self.last_error)
+            self.assertNotIn("until", self.last_error)  # no wait was written down, so none is promised
+            self.assertTrue(self.sends(self.EXPORT))
+
+    def test_other_failures_leave_no_record(self):
+        for code in (400, 404, 500):
+            with self.subTest(code):
+                opener = mock.Mock()
+                opener.open.side_effect = urllib.error.HTTPError(self.EXPORT, code, "error", {}, io.BytesIO(b""))
+                with mock.patch.object(arxiv, "OPENER", opener), self.assertRaises(arxiv.ApiError):
+                    arxiv.get(self.EXPORT)
+                self.assertEqual(list(self.cache.glob("arxiv-refused-*")), [])
+
+    def test_the_file_is_named_for_the_host_in_lower_case_and_an_odd_url_gets_a_safe_name(self):
+        for url, name in (
+            ("https://EXPORT.arXiv.org/api", "arxiv-refused-export.arxiv.org"),
+            ("file:///etc/passwd", "arxiv-refused-unknown"),
+            ("https://a b/../x", "arxiv-refused-a_b"),
+        ):
+            with self.subTest(url):
+                self.assertEqual(arxiv.refusal_file(url), self.cache / name)
+
+
 class DebugEvents(unittest.TestCase):
     def setUp(self):
         # No collector address, so a test run never sends events to a collector that runs on this machine.
@@ -1481,7 +1825,13 @@ class DebugEvents(unittest.TestCase):
         self.addCleanup(no_export.stop)
         for name in ("PAPER_RESEARCH_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"):
             os.environ.pop(name, None)
-        for patcher in (mock.patch.object(arxiv.time, "sleep"), mock.patch.object(arxiv, "pace")):
+        cache = tempfile.TemporaryDirectory()  # a refusal recorded by one test must not reach the next
+        self.addCleanup(cache.cleanup)
+        for patcher in (
+            mock.patch.object(arxiv.time, "sleep"),
+            mock.patch.object(arxiv, "pace"),
+            mock.patch.object(arxiv, "CACHE_DIR", Path(cache.name)),
+        ):
             patcher.start()
             self.addCleanup(patcher.stop)
         folder = tempfile.TemporaryDirectory()
@@ -1514,10 +1864,10 @@ class DebugEvents(unittest.TestCase):
 
     def test_each_failed_attempt_is_recorded_with_its_status(self):
         opener = mock.Mock()
-        opener.open.side_effect = [http_error(503), urllib.error.URLError("down"), http_error(429), response("ok")]
+        opener.open.side_effect = [http_error(503), urllib.error.URLError("down"), http_error(504), response("ok")]
         with mock.patch.object(arxiv, "OPENER", opener):
             arxiv.get("https://arxiv.org/html/2401.00001")
-        self.assertEqual([event["status"] for event in self.events()], [503, "network error", 429, 200])
+        self.assertEqual([event["status"] for event in self.events()], [503, "network error", 504, 200])
         self.assertEqual({event["path"] for event in self.events()}, {"/html/2401.00001"})
 
     def test_a_missing_page_is_recorded_as_404(self):

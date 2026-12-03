@@ -15,6 +15,16 @@ All notable changes to the plugin are listed here, newest first. The format foll
 
 ### Fixed
 
+- An arXiv search that finds nothing, because every plain word must appear, now says what to try: fewer words, or `OR`
+  between alternatives in field syntax. The `arxiv` skill has an `OR` example, and a search already in field syntax gets
+  no hint.
+- After arXiv refuses a request (HTTP 403 or 429), the arXiv script sends nothing more to that host, from any workspace
+  on the machine, for 15 minutes or for the wait arXiv asks for. Each refusal in a row doubles the wait, up to a day,
+  and an answer from arXiv ends the run. The error says until when, so a session no longer keeps sending into a service
+  that is down or has asked it to stop. The `arxiv` skill says to stop and tell you, and the `scholar` skill no longer
+  sends Claude to arXiv when arXiv is the one refusing. A 429 is no longer retried. The record is kept in
+  `~/.cache/paper-research/`, or in the workspace's `.cache` where a sandbox forbids that folder; to share it under the
+  sandbox, allow that folder (see the security page).
 - A command run outside the workspace could lead to a second, empty workspace, so that your lessons seemed lost. The
   lessons loaded at the start of a session now name the workspace, `init` prints the folder it sets up and refuses one
   inside another workspace, and the error for a missing workspace names the folder it looked in. The scripts and the

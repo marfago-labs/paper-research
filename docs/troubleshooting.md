@@ -33,14 +33,14 @@ Run `init` in the workspace it names. To start a separate one in this folder, as
 **`arxiv`: `no HTML version at ...; use the pdf command instead`** (exit 3).
 arXiv has no HTML version of this paper, which is common for older papers. Claude downloads the PDF and reads it instead. Figures are only available that way, too.
 
-**`arxiv`: `HTTP 429`, or a very slow response.**
-arXiv is limiting requests. The script spaces its requests by 3 seconds and retries, so wait a minute and ask again. Don't start several searches at once.
+**`arxiv`: `HTTP 403`, `HTTP 429`, "arXiv refused requests … so nothing was sent", or a very slow response.**
+arXiv is limiting requests, or refusing them for a while. The script spaces its requests by 3 seconds and retries server errors. After a 403 or 429 it sends nothing more to that host for 15 minutes, or for the wait arXiv asked for, and says until when. A refusal that comes again after that waits twice as long each time, up to a day, and one answer from arXiv ends the run. Every workspace and session on the machine shares the record, so the next commands stop at once and Claude tells you. Wait and ask again; don't start several searches at once. `search` and `paper` use `export.arxiv.org`, while `fetch` and `pdf` use `arxiv.org`, so one may work while the other is refused. Until it is back, Claude can still use Semantic Scholar's `recommend` and a paper's citations and references, which start from papers you know.
 
 **`scholar`: `HTTP 429`.**
-Semantic Scholar limits requests from anyone without an API key, and `search` most of all, so without a key the script doesn't retry a refused search. Set `SEMANTIC_SCHOLAR_API_KEY` in your environment (request one at semanticscholar.org). Until then, Claude finds candidates with arXiv search and looks up their citation counts in one `batch` call, which retries, and says so. Such a list covers only arXiv papers, and only those its queries found. Other requests to Semantic Scholar can be refused too, so some details and citation links may be missing. Ask again later.
+Semantic Scholar limits requests from anyone without an API key, and `search` most of all, so without a key the script doesn't retry a refused search. Set `SEMANTIC_SCHOLAR_API_KEY` in your environment (request one at semanticscholar.org). Until then, Claude finds candidates with arXiv search (unless arXiv is refusing too, see above) and looks up their citation counts in one `batch` call, which retries, and says so. Such a list covers only arXiv papers, and only those its queries found. Other requests to Semantic Scholar can be refused too, so some details and citation links may be missing. Ask again later.
 
 **`arxiv` or `scholar`: `can't use '<folder>' to space requests`** (exit 1).
-The folder that keeps the file spacing requests, `.cache` in your workspace or `~/.cache/paper-research/` outside one, can't be used. The message gives the cause: often a file with that name, or one in its path. Remove or rename that file, and ask again.
+The folder that keeps the file spacing requests, `~/.cache/paper-research/` (for `arxiv`, your workspace's `.cache` where that can't be written; for `scholar`, `.cache` in your workspace, or that folder outside one), can't be used. The message gives the cause: often a file with that name, or one in its path. Remove or rename that file, and ask again.
 
 **`scholar`: `gave up ... after about 90 seconds`.**
 Semantic Scholar kept refusing. Try again later.
