@@ -65,6 +65,7 @@ The strongest layer is Claude Code's own sandbox for shell commands, which block
     "enabled": true,
     "allowUnsandboxedCommands": false,
     "filesystem": {
+      "allowWrite": ["~/.cache/paper-research"],
       "denyWrite": ["./research/lessons.md", "./research/profile.md", "./CLAUDE.md", "./.claude"]
     },
     "network": {
@@ -74,6 +75,8 @@ The strongest layer is Claude Code's own sandbox for shell commands, which block
   }
 }
 ```
+
+The `arxiv` script keeps its request timing and any refusal from arXiv in `~/.cache/paper-research/`, shared by every workspace, so that one session's refusal stops the others. The `allowWrite` line above lets it do that under the sandbox. Without it the script falls back to the workspace's `.cache`, and each workspace remembers a refusal on its own.
 
 Then run `/sandbox` to check that it's on and that nothing it needs is missing. The `./` paths mean the workspace only in the project's `.claude/settings.json`: in `~/.claude/settings.json` they would mean `~/.claude`.
 

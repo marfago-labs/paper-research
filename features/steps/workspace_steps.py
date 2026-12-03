@@ -3,9 +3,11 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from behave import given, then, when
@@ -296,6 +298,35 @@ def cache_is_a_file(context):
     (Path(home.name) / ".cache").mkdir()
     (Path(home.name) / ".cache" / "paper-research").write_text("a file", encoding="utf-8")
     context.home = home.name
+
+
+@given('arXiv refused requests to "{host}" a few minutes ago')
+def arxiv_refused(context, host):
+    # The record is kept once for the machine, in the user's own cache, so the scenario gets a home of its own.
+    home = tempfile.TemporaryDirectory()
+    context.add_cleanup(home.cleanup)
+    context.home = home.name
+    cache = Path(home.name) / ".cache" / "paper-research"
+    cache.mkdir(parents=True)
+    (cache / f"arxiv-refused-{host}").write_text(f"{time.time() + 600!r} 1", encoding="utf-8")
+
+
+@when("I run arxiv {command}")
+def run_arxiv(context, command):
+    # With a refusal on record the command stops before any request, so these scenarios never reach arXiv.
+    context.run_script("arxiv", shlex.split(command), env={"HOME": context.home, "USERPROFILE": context.home})
+
+
+@when("from a folder outside the workspace I run arxiv {command}")
+def run_arxiv_outside(context, command):
+    env = {"HOME": context.home, "USERPROFILE": context.home}
+    context.run_script("arxiv", shlex.split(command), cwd=outside(context), env=env)
+
+
+@then("no paper was saved")
+def nothing_saved(context):
+    saved = [path for folder in ("fulltext", "pdfs") for path in (research(context) / folder).glob("*")]
+    assert not saved, saved
 
 
 @when("arXiv is asked for a paper from a folder outside the workspace")

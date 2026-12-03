@@ -25,7 +25,7 @@ python <skills>/scholar/scripts/s2.py authors 145965455 2824500
 - **Showing results:** each paper in a result has a `link`, for the ID column of the paper-list table under [Listing papers](#listing-papers).
 - **Exit codes:** 0 is success, 1 is an API or network failure, and 2 is invalid input. Report failures instead of filling gaps from memory.
 - **Rate limits:** the script spaces and retries requests itself, so don't add a retry loop. The `SEMANTIC_SCHOLAR_API_KEY` environment variable is optional, and its value must never be printed or written to a file.
-- **If `search` returns 429:** without an API key this endpoint is heavily throttled, so the script reports it at once instead of retrying. Tell the user you are switching, and then:
+- **If `search` returns 429:** without an API key this endpoint is heavily throttled, so the script reports it at once instead of retrying. Tell the user you are switching, and then, unless the `arxiv` skill's commands are refusing too (they exit 1 and say arXiv refused, which means stop and tell the user, not try again):
   1. Find candidates with the `arxiv` skill's `search`, using `--brief` to keep the output short.
   2. Look up all of their citation counts in one `batch` call, which retries and usually gets through, and sort by them.
   3. Say that the list covers only arXiv papers, and only those your queries found, so the queries decide what can appear.

@@ -12,9 +12,23 @@ All notable changes to the plugin are listed here, newest first. The format foll
 - After extracting a paper, Claude goes through its tables and lists again, such as baselines, models, judges,
   tools and datasets, compares them with what is linked to the paper, and adds what is missing. Nothing in the graph
   can tell what a paper holds that it lacks, and a long text is easy to extract only in part.
+- A refusal from arXiv is now remembered once for the machine, in `~/.cache/paper-research/`, so a session in
+  another workspace stops too; request timing for arXiv is kept there as well. Where that folder can't be written, as
+  in a sandbox that allows only the workspace, the script uses the workspace's `.cache`, as before; to share the
+  record under the sandbox, allow that folder (see the security page).
+- The first error after a refusal now says until when nothing will be sent, as later ones do. A refusal that comes
+  again after the wait now waits twice as long, from 15 minutes up to a day, until arXiv answers; a `Retry-After` is
+  still used as given.
 
 ### Fixed
 
+- An arXiv search that finds nothing, because every plain word must appear, now says what to try: fewer words,
+  or `OR` between alternatives in field syntax. The `arxiv` skill has an `OR` example, and a search already in field
+  syntax gets no hint.
+- After arXiv refuses a request (HTTP 403 or 429), the arXiv script sends nothing more to that host for 15 minutes, or for the
+  wait arXiv asks for, and says so, so a session no longer keeps sending into a service that is down or has asked it to
+  stop. The `arxiv` skill says to stop and tell you, and the `scholar` skill no longer sends Claude to arXiv when arXiv is
+  the one refusing. A 429 is no longer retried.
 - A command run outside the workspace could lead to a second, empty workspace, so that your lessons seemed lost. The
   lessons loaded at the start of a session now name the workspace, `init` prints the folder it sets up and refuses one
   inside another workspace, and the error for a missing workspace names the folder it looked in. The scripts and the

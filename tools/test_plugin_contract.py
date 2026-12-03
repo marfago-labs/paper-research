@@ -299,6 +299,59 @@ class ReadSkillExtraction(unittest.TestCase):
         self.assertIn("what the comparison added", step)
 
 
+class ArxivSkillSearchExamples(unittest.TestCase):
+    """The skill's `OR` examples and the script's hint have to work: `OR` joins alternatives only in field syntax."""
+
+    SKILL = (SKILLS / "arxiv" / "SKILL.md").read_text(encoding="utf-8")
+    QUERIES = re.findall(r"arxiv\.py search (?:\"([^\"]*)\"|'([^']*)')", SKILL)
+
+    def test_every_example_that_joins_alternatives_with_or_is_in_field_syntax(self):
+        joined = [a or b for a, b in self.QUERIES if " OR " in (a or b)]
+        self.assertTrue(joined, "the skill has no OR example")
+        for query in joined:
+            with self.subTest(query):
+                self.assertFalse(arxiv.is_plain(query), "as plain words, OR is one more required word")
+
+    def test_the_example_in_the_scripts_hint_is_one_the_skill_shows(self):
+        found = re.search(r"field syntax: (.+)\.$", arxiv.NO_RESULTS_HINT)
+        assert found, "the hint shows no example"
+        example = found.group(1)
+        self.assertFalse(arxiv.is_plain(example))
+        self.assertIn(example, self.SKILL)
+
+
+class ArxivRefusalWording(unittest.TestCase):
+    """What the skills and the troubleshooting page say about an arXiv refusal agrees with what the script does."""
+
+    ARXIV = (SKILLS / "arxiv" / "SKILL.md").read_text(encoding="utf-8")
+    SCHOLAR = (SKILLS / "scholar" / "SKILL.md").read_text(encoding="utf-8")
+    TROUBLE = (ROOT / "docs" / "troubleshooting.md").read_text(encoding="utf-8")
+
+    def test_the_skill_and_the_page_give_the_wait_the_script_uses(self):
+        minutes = f"{arxiv.REFUSAL_SECONDS // 60} minutes"
+        for name, text in (("the arxiv skill", self.ARXIV), ("the troubleshooting page", self.TROUBLE)):
+            self.assertIn(minutes, text, name)
+
+    def test_the_skill_names_the_hosts_the_script_keeps_apart(self):
+        rule = next(line for line in self.ARXIV.splitlines() if line.startswith("- **If arXiv refuses"))
+        for name in (
+            "403 or 429",
+            "export.arxiv.org",
+            "arxiv.org",
+            "User-Agent",
+            "retry in a loop",
+            "any workspace",
+            "doubling",
+        ):
+            self.assertIn(name, rule)
+        self.assertEqual(arxiv.REFUSAL_CODES, {403, 429})
+
+    def test_the_scholar_skill_does_not_send_claude_to_arxiv_while_arxiv_is_refusing(self):
+        rule = next(line for line in self.SCHOLAR.splitlines() if line.startswith("- **If `search` returns 429:**"))
+        self.assertIn("unless the `arxiv` skill's commands are refusing too", rule)
+        self.assertIn("stop and tell the user", rule)
+
+
 class Docs(unittest.TestCase):
     def test_every_link_in_the_docs_points_to_a_file_and_heading_that_exist(self):
         checked = 0

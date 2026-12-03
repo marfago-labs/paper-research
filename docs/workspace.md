@@ -8,7 +8,7 @@ your-workspace/
 ├── .claude/
 │   ├── settings.json          your project settings; the plugin never touches it
 │   └── settings.local.json    your own settings; the plugin never touches it
-├── .cache/                    request-pacing state (ignored by git)
+├── .cache/                    scholar's request-pacing state (ignored by git)
 └── research/
     ├── user-facts.md          a log of facts about you, and your questions
     ├── profile.md             a short summary of your interests and preferences
@@ -22,6 +22,8 @@ your-workspace/
     ├── recap/                 the recap page and its data (ignored by git)
     └── .debug, .debug.log*    the debug log, only while you have it on (ignored by git)
 ```
+
+The `arxiv` script keeps its request timing, and any refusal from arXiv, in `~/.cache/paper-research/`, one for the whole machine, so it is not part of a workspace.
 
 You can edit the Markdown files by hand. Don't edit `research/graph/` or `research/recap/` by hand: the graph is changed through its script, which checks every change, and the recap is rebuilt from your other files.
 

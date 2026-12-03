@@ -58,7 +58,7 @@ flowchart LR
 | Component | What it does | What it writes |
 |---|---|---|
 | **Skills** (`skills/*/SKILL.md`) | Instructions Claude follows for each task: which script to run, what to check, and what to tell you. They hold the judgement; the scripts hold the rules a script can check. | Nothing themselves. Claude edits the Markdown files in `research/` as a skill says. |
-| **`arxiv.py`** | Searches arXiv, reads a paper's metadata, saves its HTML version as Markdown, or downloads its PDF. Removes scripts, hidden text, and invisible characters. | `research/fulltext/`, `research/pdfs/`, and request-pacing state in `.cache/`. With `--out`, a JSON file in `research/` or a temporary folder. |
+| **`arxiv.py`** | Searches arXiv, reads a paper's metadata, saves its HTML version as Markdown, or downloads its PDF. Removes scripts, hidden text, and invisible characters. | `research/fulltext/`, `research/pdfs/`, and request-pacing state and refusal records in `~/.cache/paper-research/`. With `--out`, a JSON file in `research/` or a temporary folder. |
 | **`s2.py`** | Queries Semantic Scholar: search, paper details, citations, references, batch lookups, and recommendations. Read only. | Request-pacing state in `.cache/`. With `--out`, a JSON file in `research/` or a temporary folder. |
 | **`graph.py`** | The only way to change the knowledge graph. Checks duplicates, relation types, and sources, validates the whole graph, and saves under a lock, crash-safely. | `research/graph/entities.jsonl` and `relations.jsonl`. |
 | **`recap.py`** | Builds the recap page's data from your research files and the graph. With `--stop-hook`, decides whether Claude should refresh the page before ending a turn. | `research/recap/`. Nothing with `--stop-hook`. |
