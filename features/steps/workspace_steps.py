@@ -313,3 +313,43 @@ def cache_refused(context):
 @then("the error has no traceback")
 def no_traceback(context):
     assert "Traceback" not in context.result.err, context.result.err
+
+
+@given('a pairs file "{name}" with a "{kind}" pair of "{label}" from "{first}" to "{second}"')
+def write_pairs(context, name, kind, label, first, second, change=None):
+    row = {
+        "kind": kind,
+        "label": label,
+        "type": "tool",
+        "source": "wikidata",
+        "split": "dev",
+        "existing": {"gold": "a", "name": first, "aliases": [], "ids": {}},
+        "new": {"gold": "b", "name": second, "ids": {}},
+        **({"messy": change} if change else {}),
+    }
+    (context.workspace / name).write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+
+@when('I run the evaluation on "{name}" with --strict')
+def run_evaluation_strict(context, name):
+    context.run_script("evaluate", ["--pairs", name, "--strict"])
+
+
+@when('I run the evaluation on "{name}"')
+def run_evaluation(context, name):
+    context.run_script("evaluate", ["--pairs", name])
+
+
+@given('a pairs file "{name}" with a messy pair from "{first}" to "{second}" by "{change}"')
+def write_messy_pairs(context, name, first, second, change):
+    write_pairs(context, name, "messy", "same", first, second, change)
+
+
+@when("I run the evaluation on the committed pairs")
+def run_evaluation_committed(context):
+    context.run_script("evaluate", ["--split", "dev"])
+
+
+@when('I run the evaluation with the pairs files "{first}" and "{second}"')
+def run_evaluation_two(context, first, second):
+    context.run_script("evaluate", ["--pairs", first, second])

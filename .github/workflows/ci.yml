@@ -131,11 +131,12 @@ jobs:
           name: coverage-numbers
           path: coverage-numbers
           retention-days: 1
-      # Replays the dev pairs through graph.py's duplicate check and writes the rates to the job summary.
-      # It reports only: the decision rule of evals/dedup/SPEC.md is applied when a change is proposed.
+      # Replays the dev pairs through graph.py's duplicate check and writes the rates to the job summary. It fails only
+      # when a known-alias or messy pair is added as a new entity (--strict): each has one right answer. The rest of
+      # the decision rule of evals/dedup/SPEC.md is applied when a change is proposed.
       - name: Duplicate-detection evaluation (dev pairs)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: python evals/dedup/evaluate.py --split dev --summary "$GITHUB_STEP_SUMMARY"
+        run: python evals/dedup/evaluate.py --split dev --strict --summary "$GITHUB_STEP_SUMMARY"
       - name: Page tests and coverage (Node)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test --prefix tools/js && npm run coverage --prefix tools/js

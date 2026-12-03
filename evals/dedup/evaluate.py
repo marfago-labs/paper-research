@@ -6,11 +6,14 @@ add) is counted as right or as one of three kinds of bad: a missed duplicate, a 
 rate comes with a 95% Wilson interval and its counts, by kind and by kind and type; nothing is averaged over kinds.
 
   python evals/dedup/evaluate.py [--split dev|test] [--threshold T ...] [--alias-rule ask|refuse ...]
-                                 [--sweep] [--limit L] [--json FILE] [--summary FILE]
+                                 [--sweep] [--limit L] [--json FILE] [--summary FILE] [--strict] [--pairs FILE ...]
 
 With more than one setting the report also lists the pairs whose outcome changed from the first. --sweep prints the
 trade between missed duplicates and needless asks at thresholds 0.30 to 0.90, and the threshold it chooses on dev.
-It reports only: the decision rule is applied when a change is proposed. Exit codes: 0; 2 if the pairs are missing.
+It reports only, except for --strict: a known-alias or messy pair has one right answer, so --strict fails when one of
+them is added as a new entity. The rest of the decision rule is applied when a change is proposed. The report is
+written as UTF-8, whatever the console uses. Exit codes: 0; 1 if --strict finds a missed pair; 2 if the pairs are
+missing or damaged.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ sys.path.insert(0, str(HERE.parents[1] / "skills" / "graph" / "scripts"))
 import graph  # noqa: E402
 
 PAIRS = HERE / "data" / "pairs.jsonl"
+HAND = HERE / "data" / "hand-pairs.jsonl"  # look-alike false pairs, and authors with ids; see SPEC.md section 3
 RUNS = ("ids", "names only")
 Z = 1.96  # 95%
 SWEEP = [round(0.30 + 0.05 * step, 2) for step in range(13)]  # 0.30 to 0.90
@@ -39,11 +43,55 @@ EXAMPLES = 3  # changed pairs shown per kind and change
 # What counts as bad, by the pair's label.
 BAD = {"same": {"missed duplicates": "add"}, "different": {"wrong merges": "refuse", "needless asks": "ask"}}
 RATES = ("missed duplicates", "wrong merges", "needless asks")
+SURE = ("known alias", "messy")  # kinds whose pair has one right answer: --strict fails when one is added as new
+
+
+def check_side(row, side):
+    if not isinstance(row[side], dict) or "name" not in row[side]:
+        raise ValueError(f"'{side}' has no name")
+
+
+def check_pair(row):
+    """Raise ValueError naming what a row of the pairs file lacks, so that a damaged file stops with a message."""
+    if not isinstance(row, dict):
+        raise ValueError("not an object")
+    for key in ("kind", "label", "type", "split", "existing", "new"):
+        if key not in row:
+            raise ValueError(f"no '{key}'")
+    if row["kind"] == "messy" and "messy" not in row:
+        raise ValueError("a messy pair needs 'messy', the change it makes")
+    check_side(row, "existing")
+    check_side(row, "new")
 
 
 def load_pairs(path):
-    """The pairs in the file, in order."""
-    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    """The pairs in the file, in order. ValueError, with the line, for a line that is not a complete pair."""
+    rows = []
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+            check_pair(row)
+        except ValueError as err:  # json.JSONDecodeError is one
+            raise ValueError(f"line {number}: {err}") from None
+        rows.append(row)
+    return rows
+
+
+def loaded(paths):
+    """The pairs in the files, in order, or None after saying on standard error why one can't be used."""
+    every = []
+    for path in paths:
+        if not Path(path).exists():
+            print(f"no pairs at {path}", file=sys.stderr)
+            return None
+        try:
+            every += load_pairs(path)
+        except ValueError as err:
+            print(f"can't use the pairs at {path}: {err}", file=sys.stderr)
+            return None
+    return every
 
 
 def kind_of(pair):
@@ -279,9 +327,22 @@ def report_one_run(pairs, results, run, settings):
     return parts, data
 
 
-def build_report(pairs, settings, split):
-    """(markdown, data) for the split's pairs at every setting."""
-    results = replay(pairs, settings)
+def missed_sure(pairs, results):
+    """[(run, setting, pair)] for each known-alias or messy pair that a run at a setting added as a new entity: those
+    pairs have one right answer, so a miss is a defect, not a trade."""
+    return [
+        (run, setting, pair)
+        for run in RUNS
+        for setting, outcomes in results[run].items()
+        for pair, result in zip(pairs, outcomes)
+        if pair["kind"] in SURE and result == "add"
+    ]
+
+
+def build_report(pairs, settings, split, results=None):
+    """(markdown, data) for the split's pairs at every setting, from results already replayed or replayed here."""
+    if results is None:
+        results = replay(pairs, settings)
     parts = [f"## Duplicate detection, {split} split", "", f"{len(pairs)} pairs."]
     data: dict = {"split": split, "pairs": len(pairs), "settings": {}}
     for run in RUNS:
@@ -293,7 +354,9 @@ def build_report(pairs, settings, split):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--pairs", default=str(PAIRS), help="the pairs file (default %(default)s)")
+    parser.add_argument(
+        "--pairs", nargs="+", default=[str(PAIRS), str(HAND)], help="the pairs files (default %(default)s)"
+    )
     parser.add_argument("--split", choices=("dev", "test"), default="dev")
     parser.add_argument("--threshold", type=float, nargs="+", help="similarity threshold(s), default graph.SIMILARITY")
     parser.add_argument(
@@ -305,29 +368,54 @@ def parse_args(argv):
     )
     parser.add_argument("--json", help="write the figures to this file")
     parser.add_argument("--summary", help="append the report to this file, such as $GITHUB_STEP_SUMMARY")
+    parser.add_argument(
+        "--strict", action="store_true", help="exit 1 if a known-alias or messy pair is added as a new entity"
+    )
     return parser.parse_args(argv)
 
 
-def main(argv=None):
-    args = parse_args(argv)
-    if not Path(args.pairs).exists():
-        print(f"no pairs at {args.pairs}", file=sys.stderr)
-        return 2
-    every = load_pairs(args.pairs)
-    by_split = {split: [pair for pair in every if pair["split"] == split] for split in ("dev", "test")}
-    settings = settings_of(args.threshold or [graph.SIMILARITY], args.alias_rule)
-    text, data = build_report(by_split[args.split], settings, args.split)
-    if args.sweep:
-        more, data["sweep"] = sweep_report(by_split, args.limit)
-        text += "\n\n" + more
+def use_utf_8():
+    """Write to the console as UTF-8: a Windows console would refuse a name such as a Chinese author's."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+
+def write_outputs(args, text, data):
+    """Print the report, and write the summary and the figures where asked."""
     print(text)
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as handle:
             handle.write(text + "\n")
     if args.json:
         Path(args.json).write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    return 0
+
+
+def strict_exit(args, pairs, results):
+    """1 after naming each known-alias or messy pair that was added as new, if --strict; otherwise 0."""
+    missed = missed_sure(pairs, results) if args.strict else []
+    for run, setting, pair in missed:
+        print(f"missed: {run}, {setting_name(setting)}: {describe(pair)} ({kind_of(pair)})", file=sys.stderr)
+    return 1 if missed else 0
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    every = loaded(args.pairs)
+    if every is None:
+        return 2
+    by_split = {split: [pair for pair in every if pair["split"] == split] for split in ("dev", "test")}
+    settings = settings_of(args.threshold or [graph.SIMILARITY], args.alias_rule)
+    pairs = by_split[args.split]
+    results = replay(pairs, settings)
+    text, data = build_report(pairs, settings, args.split, results)
+    if args.sweep:
+        more, data["sweep"] = sweep_report(by_split, args.limit)
+        text += "\n\n" + more
+    write_outputs(args, text, data)
+    return strict_exit(args, pairs, results)
 
 
 if __name__ == "__main__":
+    use_utf_8()  # here, not in main(), so that calling main() from a test leaves the runner's streams alone
     sys.exit(main())
