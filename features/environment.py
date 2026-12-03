@@ -19,9 +19,9 @@ for folder in ("graph", "recap", "init"):
     sys.path.insert(0, str(REPO / "skills" / folder / "scripts"))
 
 
-def run_script(context, name, args, cwd=None, stdin=None):
-    """Run one of the plugin's scripts as a user would, from the workspace root."""
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+def run_script(context, name, args, cwd=None, stdin=None, env=None):
+    """Run one of the plugin's scripts as a user would, from the workspace root. env adds to the environment."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
     done = subprocess.run(
         [sys.executable, str(SCRIPTS[name]), *args],
         cwd=cwd or context.workspace,
@@ -38,7 +38,9 @@ def run_script(context, name, args, cwd=None, stdin=None):
 
 def before_all(context):
     context.repo = REPO
-    context.run_script = lambda name, args, cwd=None, stdin=None: run_script(context, name, args, cwd, stdin)
+    context.run_script = lambda name, args, cwd=None, stdin=None, env=None: run_script(
+        context, name, args, cwd, stdin, env
+    )
 
 
 def before_scenario(context, scenario):

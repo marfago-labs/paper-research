@@ -30,7 +30,7 @@ If the full text isn't available, say so and state what you are working from. If
 2. Use `scholar` `paper --citations --references` to find follow-ups, replications, or contradicting work when that would help. Use the Hugging Face MCP server to check models and datasets the paper mentions.
 3. Look for associated artifacts: code repos, notebooks, datasets, model weights, demos, and raw results.
    - Check the paper's links, footnotes, and availability statements, then its Hugging Face page, then search GitHub and Hugging Face by title and authors. A search by title is yours, not a link taken from the paper, so the rule about links in outside content doesn't stop it. A link found in the paper text still needs the user's go-ahead before you open it.
-   - If you couldn't search a place, say "not searched" and why, never "none found". "None found" means you searched and nothing turned up.
+   - Say "not searched" only when something stopped the search, such as a failed request or a request the user declined, and name it. Choosing to skip a place is no such reason, so search it. Never say "none found" for a place you didn't search: "None found" means you searched and nothing turned up.
    - For each one, record whether it's official or third-party, its licence, its last update, and what it contains compared with what reproducing the paper would need.
    - Record popularity: stars and forks for GitHub repos, downloads and likes for Hugging Face repos. Say whether a download count is for all time or for the last 30 days, and give both when the page shows both. Give the repo's age too, because a new repo can't have many stars yet. Popularity is not evidence of quality.
 4. Before you show the analysis, check every number in it against the text, such as "9 of 12 benchmarks", by counting the table or reading the passage again. Counts written from memory are often wrong. Then open with the full analysis, without waiting to be asked:
@@ -44,7 +44,7 @@ If the full text isn't available, say so and state what you are working from. If
 
 ## Skim
 
-Use this when the user says `skim`, or the paper's route is `skim`. Read the full text if available and give a short summary plus candidate pins. Then extract it into the graph, following "Extract into the graph" below, and set its status in `research/papers.md` to `done`. Don't run a discussion unless the user asks for one.
+Use this when the user says `skim`, or the paper's route is `skim`. Read the full text if available and give a short summary plus candidate pins. Then extract it into the graph, following "Extract into the graph" below, and set its status in `research/papers.md` to `done`, with "Skimmed" in the summary, if you went through the whole text, appendices included. A skim that covered only some sections is partial: mark its row `partial` and name those sections in the summary. Don't run a discussion unless the user asks for one.
 
 ## Extract into the graph
 
@@ -67,5 +67,5 @@ Do this for every paper you read or skim, without waiting to be asked, so no pap
 1. Propose pins and any insights not yet logged as a short list, and save only those the user accepts, following the `pin` and `insight` skills.
 2. Add anything new from the discussion to the graph the same way as the extraction, and mention it in one line.
 3. Ask for a rating from 1 to 5.
-4. Update the paper's row in `research/papers.md`: set its status to `done`, and add the rating and a summary from the full text. The status `read` means still to read, so never use it for a paper you have read.
+4. Update the paper's row in `research/papers.md`: set its status to `done` if you went through the whole text, appendices included. If you read less, mark its row `partial` and name in the summary the sections you read. Add the rating and a summary of what you read. The status `read` means still to read, so never use it for a paper you have read.
 5. If the session shows a lasting preference, propose a change to `research/profile.md`. Change it only if the user approves.

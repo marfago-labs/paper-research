@@ -7,8 +7,10 @@ description: Set up a folder as a paper-research workspace by creating the start
 
 Run from the workspace root. `<skills>` is the folder that contains this skill's base directory.
 
+The lessons loaded at the start of a session name its workspace. If they do, and a command says there is no research workspace, your shell is in another folder: go to that workspace instead of running `init`. Set up a second workspace only when the user asks for one.
+
 1. Run `python <skills>/init/scripts/init.py`. It creates each starter file in `research/` that's missing and adds missing lines to `.gitignore`. It never changes a research file that exists, and never touches `CLAUDE.md` or `.claude/`, so you can run it yourself without asking.
-2. Tell the user which files it created, from the `created` and `updated` lines. If there are none, the workspace was already set up.
+2. Tell the user the folder, from the `workspace` line, and which files it created, from the `created` and `updated` lines. If there are none, the workspace was already set up. Inside another workspace it refuses and names that one: ask the user which they meant, and pass `--workspace` only for a new one here.
 3. After those lines it prints the plugin's rules and the user's lessons. Follow them for the rest of this session. From the next session on, the plugin loads them on its own, and keeps them up to date when the plugin is updated.
 
 ## What the plugin does in a workspace

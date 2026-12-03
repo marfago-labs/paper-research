@@ -27,6 +27,7 @@ def workspace(on=True):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
         (root / "research").mkdir()
+        (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
         if on:
             (root / "research" / ".debug").write_text("on\n", encoding="utf-8")
         with mock.patch.dict(os.environ):
@@ -649,11 +650,22 @@ class CommandLine(unittest.TestCase):
             self.assertTrue((research / ".debug").exists())
             self.assertEqual(self.run_main(root, "clear")[0], 0)
 
-    def test_a_folder_without_research_is_an_error(self):
+    def test_a_folder_that_is_no_workspace_is_an_error(self):
         with tempfile.TemporaryDirectory() as folder:
-            code, out, err = self.run_main(folder, "status")
-        self.assertEqual((code, out), (2, ""))
-        self.assertIn("error: research folder not found:", err)
+            for case in ("no research folder", "a research folder of another project"):
+                with self.subTest(case):
+                    code, out, err = self.run_main(folder, "on")
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn("error: workspace not found: no '", err)
+                    self.assertIn("user-facts.md'", err)
+                    self.assertEqual(list(Path(folder).glob("research/*")), [])
+                    (Path(folder) / "research").mkdir(exist_ok=True)
+
+    def test_a_projects_own_research_folder_does_not_take_the_events(self):
+        with workspace() as root:
+            project = root / "code"
+            (project / "research").mkdir(parents=True)
+            self.assertEqual(debuglog.research_folder(project), (root / "research").resolve())
 
     def test_run_as_a_program(self):
         with workspace(on=False) as root:

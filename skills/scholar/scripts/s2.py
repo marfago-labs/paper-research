@@ -198,33 +198,51 @@ def file_lock(path, wait, busy_message):
             unlock(handle)
 
 
-def find_workspace():
-    """The workspace root: the current folder or the nearest parent that has a research/ folder."""
+def nearest_workspace():
+    """The current folder or the nearest parent that is a workspace, with research/user-facts.md, or None. The same
+    rule as the plugin's hooks, so a project's own research/ folder inside a workspace isn't taken for it."""
     here = Path.cwd().resolve()
-    for folder in (here, *here.parents):
-        if (folder / "research").is_dir():
-            return folder
-    raise ValueError("no research/ folder here or in a parent folder; run the init skill in your workspace first")
+    return next((folder for folder in (here, *here.parents) if (folder / "research" / "user-facts.md").is_file()), None)
+
+
+def find_workspace():
+    """The workspace root, for a command that reads or writes its research/ folder."""
+    root = nearest_workspace()
+    if root is None:
+        raise ValueError(
+            f"no research workspace in '{Path.cwd().resolve()}' or a parent folder; run this from your workspace, "
+            "or run the init skill to make one"
+        )
+    return root
 
 
 def cache_dir():
-    return CACHE_DIR if CACHE_DIR is not None else find_workspace() / ".cache"
+    """Where the files that space requests are kept: the workspace's .cache, or the user's own cache outside one, so
+    a search needs no workspace."""
+    if CACHE_DIR is not None:
+        return CACHE_DIR
+    root = nearest_workspace()
+    return Path.home() / ".cache" / "paper-research" if root is None else root / ".cache"
 
 
 def pace(wait=LOCK_WAIT):
-    """Space requests across every process using this script, not just this one."""
+    """Space requests across every process using this script, not just this one. A cache folder that can't be used
+    stops the request with a message, not a traceback."""
     folder = cache_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    state = folder / STATE_NAME
-    with file_lock(folder / f"{STATE_NAME}.lock", wait, "other requests are still queued; try again shortly"):
-        try:
-            last = float(state.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            last = 0.0  # pragma: no mutate (any time long past means no wait, so 1.0 or -1.0 is the same)
-        delay = MIN_INTERVAL - (time.time() - last)
-        if delay > 0:
-            time.sleep(min(delay, MIN_INTERVAL))
-        state.write_text(repr(time.time()), encoding="utf-8")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        state = folder / STATE_NAME
+        with file_lock(folder / f"{STATE_NAME}.lock", wait, "other requests are still queued; try again shortly"):
+            try:
+                last = float(state.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                last = 0.0  # pragma: no mutate (any time long past means no wait, so 1.0 or -1.0 is the same)
+            delay = MIN_INTERVAL - (time.time() - last)
+            if delay > 0:
+                time.sleep(min(delay, MIN_INTERVAL))
+            state.write_text(repr(time.time()), encoding="utf-8")
+    except OSError as err:
+        raise ApiError(f"can't use '{folder}' to space requests: {err}") from None
 
 
 def build_request(method, path, params, body):
@@ -553,12 +571,13 @@ def checked_out(out):
     if out is None:
         return None
     target = Path(out).resolve()
-    root = find_workspace()
-    research = root / "research"
+    root = nearest_workspace()
+    in_research = root is not None and root / "research" in target.parents
     in_temp = any(temp in target.parents for temp in temp_folders()) and root not in target.parents
-    if not (research in target.parents or (in_temp and savable_in_temp(target))) or steers_claude(target):
+    if not (in_research or (in_temp and savable_in_temp(target))) or steers_claude(target):
+        research = "" if root is None else f"inside '{root / 'research'}' or "
         raise ValueError(
-            f"--out must name a file inside '{research}' or in a temporary folder outside the workspace "
+            f"--out must name a file {research}in a temporary folder outside the workspace "
             f"(a .json or .txt file there), {REFUSED}"
         )
     return target

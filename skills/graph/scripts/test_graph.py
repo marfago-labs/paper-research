@@ -1452,6 +1452,7 @@ class OutputPath(CommandLineBase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             for target in (root / "research" / "due.txt", Path(other).resolve() / "due.txt"):
                 code, out, err = self.due_from(root, target)
                 self.assertEqual((code, err), (0, ""), target)
@@ -1461,6 +1462,7 @@ class OutputPath(CommandLineBase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             for target in (
                 root / "due.txt",
                 root / "CLAUDE.md",
@@ -1499,6 +1501,7 @@ class OutputPath(CommandLineBase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             repo = Path(other).resolve() / "some repo"
             for target in (
                 repo / "CLAUDE.md",
@@ -1520,6 +1523,7 @@ class OutputPath(CommandLineBase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             repo = Path(other).resolve() / "some repo"
             (repo / ".git").mkdir(parents=True)
             for target in (repo / "due.txt", Path(other).resolve() / "claude" / "due.txt"):
@@ -1531,6 +1535,7 @@ class OutputPath(CommandLineBase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             repo = Path(other).resolve() / "some repo"
             (repo / "skills").mkdir(parents=True)
             for refused in (
@@ -1563,6 +1568,7 @@ class OutputPath(CommandLineBase):
             slash_tmp = self.make_folder()
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             target = Path(slash_tmp).resolve() / "due.txt"
             for on_windows, expected in ((False, 0), (True, 1)):
                 with (
@@ -1604,6 +1610,7 @@ class OutputPath(CommandLineBase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             link = Path(other) / "link"
             try:
                 os.symlink(root, link, target_is_directory=True)
@@ -2536,6 +2543,7 @@ class DebugEvents(CommandLineBase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         (self.root / "research").mkdir()
+        (self.root / "research" / "user-facts.md").write_text("", encoding="utf-8")
         (self.root / "research" / ".debug").write_text("on", encoding="utf-8")
         before = Path.cwd()
         os.chdir(self.root)

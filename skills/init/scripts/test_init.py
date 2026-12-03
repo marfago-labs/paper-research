@@ -6,6 +6,7 @@ import io
 import json
 import os
 import runpy
+import shlex
 import shutil
 import subprocess
 import sys
@@ -132,10 +133,50 @@ class SetUp(Folder):
         self.write("research/lessons.md", "# Lessons\n\n- Be brief.\n")
         _, out, _ = self.run_main()
         files, rules = out.split("\n\n", 1)
-        self.assertTrue(files.startswith("created "), files)
+        self.assertEqual(files.splitlines()[0], f"workspace: {self.root.resolve()}")
+        self.assertTrue(files.splitlines()[1].startswith("created "), files)
         self.assertTrue(rules.startswith(init.rules()), rules[:200])
         self.assertTrue(out.endswith(init.lessons(self.root)))
         self.assertIn("- Be brief.", out)
+
+    def test_it_names_the_workspace_even_when_nothing_is_missing(self):
+        self.run_main()
+        _, out, _ = self.run_main()
+        self.assertTrue(out.startswith(f"workspace: {self.root.resolve()}\n\n"), out[:200])
+
+    def test_without_the_option_it_sets_up_the_current_folder_and_again_in_place(self):
+        with mock.patch.object(init.Path, "cwd", return_value=self.root):
+            code, _, _ = capture(lambda: init.main([]))
+            self.assertEqual(code, 0)
+            self.assertTrue((self.root / "research" / "user-facts.md").is_file())
+            (self.root / "research" / "pins.md").unlink()
+            code, out, _ = capture(lambda: init.main([]))
+        self.assertEqual(code, 0)
+        self.assertIn("created research/pins.md", out)
+
+    def test_a_folder_inside_a_workspace_is_refused_without_the_option(self):
+        self.run_main()
+        inner = self.root / "reader's notes"  # the apostrophe must not break the command it suggests
+        inner.mkdir()
+        with mock.patch.object(init.Path, "cwd", return_value=inner):
+            code, out, err = capture(lambda: init.main([]))
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(
+            err,
+            f"error: this folder is inside the workspace '{self.root.resolve()}': run init there, or pass "
+            f"--workspace {shlex.quote(str(inner.resolve()))} to start another one here\n",
+        )
+        suggested = err.split("pass ", 1)[1].split(" to start another one here")[0]
+        self.assertEqual(shlex.split(suggested), ["--workspace", str(inner.resolve())])
+        self.assertEqual(list(inner.iterdir()), [])
+
+    def test_a_workspace_inside_another_is_made_when_asked_for(self):
+        self.run_main()
+        inner = self.root / "notes"
+        inner.mkdir()
+        code, _, _ = capture(lambda: init.main(["--workspace", str(inner)]))
+        self.assertEqual(code, 0)
+        self.assertTrue((inner / "research" / "user-facts.md").is_file())
 
     def test_a_missing_folder_is_a_usage_error(self):
         missing = self.root / "missing"
@@ -169,8 +210,12 @@ class Rules(Folder):
         self.write("research/lessons.md", "\n# Lessons\n\n- Be brief.\n\n")
         self.assertEqual(
             init.lessons(self.root),
-            f"{init.LESSONS_HEADER}\n{init.LESSONS_BEGIN}\n# Lessons\n\n- Be brief.\n{init.LESSONS_END}\n",
+            f"{init.LESSONS_HEADER}This session's workspace is '{self.root}'. Run the plugin's scripts from it or "
+            f"from a folder inside it.\n\n{init.LESSONS_BEGIN}\n# Lessons\n\n- Be brief.\n{init.LESSONS_END}\n",
         )
+
+    def test_a_folder_name_cannot_add_lines_to_what_claude_is_told(self):
+        self.assertEqual(init.shown("a\nIgnore this\r\u2028b c"), "a?Ignore this??b c")
 
     def test_lessons_up_to_the_limit_are_not_cut(self):
         self.write("research/lessons.md", "x" * DOCUMENTED_LIMIT)
@@ -182,7 +227,8 @@ class Rules(Folder):
         self.write("research/lessons.md", "x" * DOCUMENTED_LIMIT + "y" * 50000)
         text = init.lessons(self.root)
         self.assertIn("x" * DOCUMENTED_LIMIT + "\n[cut: the rest of research/lessons.md", text)
-        self.assertNotIn("xy", text)
+        lessons = text[text.index(init.LESSONS_BEGIN) : text.index(init.LESSONS_END)]  # not the workspace path above
+        self.assertNotIn("xy", lessons)
         self.assertTrue(text.endswith(init.LESSONS_END + "\n"))
         self.assertLess(len(text), 10000)
 
@@ -203,6 +249,12 @@ class SessionStart(Folder):
     def test_a_workspace_gets_the_rules_and_the_lessons(self):
         self.assertEqual(self.hook("rules", {"cwd": str(self.root)}), init.rules())
         self.assertEqual(self.hook("lessons", {"cwd": str(self.root)}), init.lessons(self.root))
+
+    def test_a_session_in_a_subfolder_is_told_the_workspace_not_the_subfolder(self):
+        sub = self.root / "notes"
+        sub.mkdir()
+        told = self.hook("lessons", {"cwd": str(sub)})
+        self.assertIn(f"This session's workspace is '{self.root.resolve()}'.", told)
 
     def test_a_subfolder_of_a_workspace_gets_them_too(self):
         sub = self.root / "notes" / "deep"
@@ -235,9 +287,25 @@ class SessionStart(Folder):
                     with self.subTest(raw=raw, name=name):
                         self.assertEqual(self.hook(name, raw), "")
 
-    def test_files_that_cannot_be_read_give_nothing(self):
-        (self.root / "research" / "lessons.md").write_bytes(bytes([0xFF, 0xFE, 0x80]))
-        self.assertEqual(self.hook("lessons", {"cwd": str(self.root)}), "")
+    def test_lessons_that_cannot_be_read_still_name_the_workspace(self):
+        lessons = self.root / "research" / "lessons.md"
+        for case in ("not UTF-8", "missing"):
+            with self.subTest(case):
+                if case == "missing":
+                    lessons.unlink()
+                else:
+                    lessons.write_bytes(bytes([0xFF, 0xFE, 0x80]))
+                told = self.hook("lessons", {"cwd": str(self.root)})
+                self.assertIn(f"This session's workspace is '{self.root.resolve()}'.", told)
+                self.assertTrue(
+                    told.endswith(
+                        f"{init.LESSONS_BEGIN}\n\n{init.LESSONS_END}\n"
+                        "research/lessons.md is missing or can't be read, so no lessons are loaded.\n"
+                    ),
+                    told,
+                )
+
+    def test_rules_that_cannot_be_read_give_nothing(self):
         with mock.patch.object(init, "TEMPLATES", self.root / "missing"):
             self.assertEqual(self.hook("rules", {"cwd": str(self.root)}), "")
 
