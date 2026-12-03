@@ -226,11 +226,12 @@ class PaperStatuses(unittest.TestCase):
 
     def test_every_status_a_skill_or_the_recap_page_names_is_one_the_template_lists(self):
         named = [(folder.name, s) for folder in SKILL_FOLDERS for s in named_statuses(read(folder / "SKILL.md"))]
-        # A skim and a deep read end in different sections, so each must say a finished paper is done.
+        # A skim and a deep read end in different sections, so each must say when a paper is done and when partial.
         sections = re.split(r"^## ", read(SKILLS / "read" / "SKILL.md"), flags=re.M)
         for heading in ("Skim", "Finish"):
             (section,) = [s for s in sections if s.startswith(heading + "\n")]
-            self.assertIn("done", named_statuses(section), f"the read skill's {heading} section")
+            for status in ("done", "partial"):
+                self.assertIn(status, named_statuses(section), f"the read skill's {heading} section")
         # The add skill gives each new link a route, its first status, as a list of `status`: meaning.
         add = read(SKILLS / "add" / "SKILL.md")
         routes = add[add.index("give each link a route:") :].split("\n4. ", 1)[0]
@@ -240,6 +241,33 @@ class PaperStatuses(unittest.TestCase):
         self.assertGreaterEqual(len(named), 10, named)
         for where, status in named:
             self.assertIn(status, self.statuses, where)
+
+
+class ReadSkillStatus(unittest.TestCase):
+    """What the read skill says decides the status a paper gets, so the places that state it must agree."""
+
+    def test_every_place_that_defines_done_says_the_whole_text_and_the_appendices(self):
+        for where in (
+            SKILLS / "init" / "templates" / "research" / "papers.md",
+            ROOT / "docs" / "workspace.md",
+        ):
+            definition = re.search(r"`done` \(([^)]*)\)", read(where))
+            if definition is None:
+                self.fail(f"{where.name} doesn't define done")
+            self.assertIn("whole text", definition.group(1), where.name)
+            self.assertIn("appendices", definition.group(1), where.name)
+
+    def test_a_skim_of_the_whole_text_says_so_in_its_summary(self):
+        text = read(SKILLS / "read" / "SKILL.md")
+        sections = re.split(r"^## ", text, flags=re.M)
+        (skim,) = [s for s in sections if s.startswith("Skim\n")]
+        self.assertIn('"Skimmed" in the summary', skim)
+
+    def test_not_searched_needs_something_that_stopped_the_search(self):
+        text = read(SKILLS / "read" / "SKILL.md")
+        (line,) = [s for s in text.splitlines() if '"not searched"' in s]
+        self.assertIn("stopped the search", line)
+        self.assertIn("skip", line)
 
 
 class Docs(unittest.TestCase):

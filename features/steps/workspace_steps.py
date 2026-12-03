@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 
 from behave import given, then, when
 
@@ -200,3 +202,109 @@ def activity_does_not_list(context, title, heading):
 
 
 # --- the documentation ----------------------------------------------------------------------------------
+
+
+@then("Claude is told the workspace's full path")
+def told_the_path(context):
+    path = str(context.workspace.resolve())
+    told = context.session["lessons"].out
+    assert f"This session's workspace is '{path}'." in told, told
+
+
+@when("arXiv is asked to save a paper from a folder outside the workspace")
+def fetch_outside(context):
+    folder = tempfile.TemporaryDirectory()
+    context.add_cleanup(folder.cleanup)
+    context.elsewhere = Path(folder.name).resolve()
+    context.run_script("arxiv", ["fetch", "2401.00001"], cwd=context.elsewhere)
+
+
+@then("the error names that folder")
+def names_the_folder(context):
+    assert f"no research workspace in '{context.elsewhere}'" in context.result.err, context.result.err
+
+
+@when("init runs in a folder inside the workspace without naming one")
+def init_inside(context):
+    context.elsewhere = context.workspace / "notes"
+    context.elsewhere.mkdir()
+    context.run_script("init", [], cwd=context.elsewhere)
+
+
+@then("no research folder was made there")
+def nothing_made(context):
+    assert not (context.elsewhere / "research").exists()
+
+
+@when("arXiv is asked to save a paper from a project with its own research folder inside the workspace")
+def fetch_from_project(context):
+    project = context.workspace / "code"
+    (project / "research").mkdir(parents=True)
+    # A saved copy is reused, so the command answers without asking arXiv.
+    saved = research(context) / "fulltext" / "2401.00001.md"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text("# A saved paper\n", encoding="utf-8")
+    context.run_script("arxiv", ["fetch", "2401.00001"], cwd=project)
+
+
+@then("the paper's folder is looked for in my workspace")
+def found_in_workspace(context):
+    assert context.result.code == 0, context.result.err
+    expected = context.workspace.resolve() / "research" / "fulltext" / "2401.00001.md"
+    assert Path(json.loads(context.result.out)["path"]) == expected, context.result.out
+
+
+def outside(context):
+    folder = tempfile.TemporaryDirectory()
+    context.add_cleanup(folder.cleanup)
+    context.elsewhere = Path(folder.name).resolve()
+    return context.elsewhere
+
+
+@when('arXiv is asked to search and save the result as "{name}" from a folder outside the workspace')
+def arxiv_search_out(context, name):
+    context.target = outside(context) / name
+    context.run_script("arxiv", ["search", "memory", "--out", str(context.target)], cwd=context.elsewhere)
+
+
+@when('Semantic Scholar is asked to search and save the result as "{name}" from a folder outside the workspace')
+def s2_search_out(context, name):
+    context.target = outside(context) / name
+    context.run_script("scholar", ["search", "memory", "--out", str(context.target)], cwd=context.elsewhere)
+
+
+@then("the error says the file must be in a temporary folder")
+def must_be_temporary(context):
+    assert "--out must name a file" in context.result.err, context.result.err
+    assert "temporary folder" in context.result.err, context.result.err
+
+
+@then("no file was saved there")
+def no_file_saved(context):
+    assert not context.target.exists(), context.target
+
+
+@given("my cache folder is a file")
+def cache_is_a_file(context):
+    home = tempfile.TemporaryDirectory()
+    context.add_cleanup(home.cleanup)
+    (Path(home.name) / ".cache").mkdir()
+    (Path(home.name) / ".cache" / "paper-research").write_text("a file", encoding="utf-8")
+    context.home = home.name
+
+
+@when("arXiv is asked for a paper from a folder outside the workspace")
+def arxiv_paper_outside(context):
+    # The cache is used before any request, so the command stops without asking arXiv.
+    env = {"HOME": context.home, "USERPROFILE": context.home}
+    context.run_script("arxiv", ["paper", "2401.00001"], cwd=outside(context), env=env)
+
+
+@then("the error says it can't use the cache folder")
+def cache_refused(context):
+    assert "can't use" in context.result.err and "to space requests" in context.result.err, context.result.err
+
+
+@then("the error has no traceback")
+def no_traceback(context):
+    assert "Traceback" not in context.result.err, context.result.err

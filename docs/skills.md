@@ -63,12 +63,12 @@ About one in five picks is outside your usual topics, and is labelled so.
 **Does:**
 
 1. **Gets the paper.** For arXiv, it saves the HTML version as Markdown, which keeps section headings, tables, and maths, and reads it by section so it can cite the section a claim comes from. If there's no HTML version, it downloads the PDF and reads it directly. Other PDFs are saved in `research/pdfs/`, and web pages are fetched.
-2. **Looks for artifacts:** code repositories, notebooks, datasets, model weights, and demos. For each it records whether it's official, its licence, its last update, and its popularity (stars, forks, downloads) with the repository's age. Popularity is not evidence of quality.
+2. **Looks for artifacts:** code repositories, notebooks, datasets, model weights, and demos. For each it records whether it's official, its licence, its last update, and its popularity (stars, forks, downloads) with the repository's age. Popularity is not evidence of quality. It says a place was not searched only when something stopped the search, such as a failed request, and names it.
 3. **Analyses.** It gives the question, approach, results, and why it matters to you, then a critique of the baselines, metrics, sample sizes, and threats to validity, and its own position.
 4. **Checks its numbers.** Before it shows the analysis, it checks every number in it against the text, such as "9 of 12 benchmarks".
 5. **Extracts into the graph, straight away.** It adds the paper's authors if they're missing, and every dataset, model, method, tool, and concept with a role in the paper, including the baselines it compares against and the models it runs, links them to what's already in your graph, finds citation links to your other papers, and checks for duplicates. It then runs `graph.py validate` and fixes what it lists, such as an entity with no links or a paper with no authors. It reports in two or three lines, and you can ask it to undo any of it. See [Knowledge graph](knowledge-graph.md#how-papers-get-in).
 6. **Discusses.** It ends with two or three questions and pushes back when the evidence supports it.
-7. **Finishes.** It proposes pins and insights for you to accept, asks for a rating from 1 to 5, and updates the paper's row.
+7. **Finishes.** It proposes pins and insights for you to accept, asks for a rating from 1 to 5, and updates the paper's row. The status is `done` only if it went through the whole text, appendices included, and a skim of the whole text says "Skimmed" in the summary. Otherwise it is `partial`, and the summary names the sections read.
 
 Everything it says about a paper cites the section, page, or figure. If it only had the abstract, it says so.
 

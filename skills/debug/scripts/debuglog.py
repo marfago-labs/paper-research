@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 RESEARCH = "research"
+MARKER = "user-facts.md"  # the file that makes a folder a workspace
 SWITCH = ".debug"
 LOG = ".debug.log"
 OLD_LOG = ".debug.log.1"
@@ -57,12 +58,12 @@ QUERY = re.compile(r"\?\S*")
 
 
 def research_folder(start):
-    """research/ in the nearest folder at or above start that has one, or None."""
+    """research/ of the nearest workspace at or above start, or None."""
     try:
         start = Path(start).resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-    return next((place / RESEARCH for place in (start, *start.parents) if (place / RESEARCH).is_dir()), None)
+    return next((place / RESEARCH for place in (start, *start.parents) if (place / RESEARCH / MARKER).is_file()), None)
 
 
 def is_on(research):
@@ -303,8 +304,8 @@ def main(argv=None):
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     args = build_parser().parse_args(argv)
     research = args.workspace / RESEARCH
-    if not research.is_dir():
-        print(f"error: research folder not found: '{research}'", file=sys.stderr)
+    if not (research / MARKER).is_file():
+        print(f"error: workspace not found: no '{research / MARKER}'", file=sys.stderr)
         return 2
     if args.command == "show":
         return cmd_show(research, args.lines)

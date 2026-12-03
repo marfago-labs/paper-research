@@ -506,6 +506,7 @@ class RecordedRequests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         (self.root / "research").mkdir()
+        (self.root / "research" / "user-facts.md").write_text("", encoding="utf-8")
         (self.root / "research" / ".debug").write_text("on", encoding="utf-8")
         before = Path.cwd()
         os.chdir(self.root)

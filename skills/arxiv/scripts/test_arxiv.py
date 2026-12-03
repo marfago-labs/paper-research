@@ -25,7 +25,8 @@ def workspace(module):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
         (root / "research").mkdir()
-        with mock.patch.object(module, "find_workspace", return_value=root):
+        (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
+        with mock.patch.object(module, "nearest_workspace", return_value=root):
             yield root / "research"
 
 
@@ -348,6 +349,24 @@ class Pacing(unittest.TestCase):
             arxiv.pace()
         self.assertTrue((nested / arxiv.STATE_NAME).is_file())
 
+    def test_a_cache_folder_that_cannot_be_used_stops_the_request_with_a_message(self):
+        blocker = self.cache.parent / "blocker"
+        blocker.write_text("a file, not a folder", encoding="utf-8")
+        for case, folder in (("a file where the folder should be", blocker), ("a file in its path", blocker / "cache")):
+            with self.subTest(case), mock.patch.object(arxiv, "CACHE_DIR", folder):
+                with self.assertRaises(arxiv.ApiError) as stopped:
+                    arxiv.pace()
+                self.assertIn(f"can't use '{folder}' to space requests: ", str(stopped.exception))
+        self.sleep.assert_not_called()
+
+    def test_a_busy_lock_is_not_called_a_cache_problem(self):
+        self.cache.mkdir()
+        with open(self.cache / f"{arxiv.STATE_NAME}.lock", "a+b") as holder:
+            self.assertTrue(arxiv.try_lock(holder))
+            with self.assertRaisesRegex(arxiv.ApiError, "other requests are still queued"):
+                arxiv.pace(0)
+            arxiv.unlock(holder)
+
     def test_a_held_lock_is_tried_until_its_deadline_has_passed(self):
         self.cache.mkdir()
         lock = self.cache / "held.lock"
@@ -393,6 +412,7 @@ class Workspace(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
             nested = root / "a" / "b"
             nested.mkdir(parents=True)
             with mock.patch.object(arxiv.Path, "cwd", return_value=nested):
@@ -401,9 +421,53 @@ class Workspace(unittest.TestCase):
                     self.assertEqual(arxiv.cache_dir(), root / ".cache")
 
     def test_refuses_to_guess_when_there_is_no_workspace(self):
-        with mock.patch.object(arxiv.Path, "is_dir", return_value=False):
-            with self.assertRaisesRegex(ValueError, "run the init skill"):
+        here = Path("/somewhere/else").resolve()
+        with (
+            mock.patch.object(arxiv.Path, "cwd", return_value=here),
+            mock.patch.object(arxiv.Path, "is_dir", return_value=False),
+        ):
+            with self.assertRaises(ValueError) as refused:
                 arxiv.find_workspace()
+        self.assertEqual(
+            str(refused.exception),
+            f"no research workspace in '{here}' or a parent folder; run this from your workspace, "
+            "or run the init skill to make one",
+        )
+
+    def test_a_projects_own_research_folder_inside_a_workspace_is_not_the_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "research").mkdir()
+            (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
+            project = root / "code"
+            (project / "research" / "user-facts.md").mkdir(parents=True)  # a folder by that name is no marker
+            with mock.patch.object(arxiv.Path, "cwd", return_value=project):
+                self.assertEqual(arxiv.find_workspace(), root)
+                self.assertEqual(arxiv.checked_out(str(root / "research" / "a.json")), root / "research" / "a.json")
+
+    def test_requests_are_spaced_from_the_users_cache_outside_a_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            with (
+                mock.patch.object(arxiv, "nearest_workspace", return_value=None),
+                mock.patch.object(arxiv, "CACHE_DIR", None),
+                mock.patch.object(arxiv.Path, "home", return_value=home),
+            ):
+                self.assertEqual(arxiv.cache_dir(), home / ".cache" / "paper-research")
+                arxiv.pace()
+            self.assertTrue((home / ".cache" / "paper-research" / arxiv.STATE_NAME).is_file())
+
+    def test_outside_a_workspace_a_result_is_saved_only_in_a_temporary_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp).resolve()
+            with mock.patch.object(arxiv, "nearest_workspace", return_value=None):
+                self.assertEqual(arxiv.checked_out(str(temp / "a.json")), temp / "a.json")
+                for refused in (temp / "a.md", temp / "lessons.md", temp / ".claude" / "a.json"):
+                    with self.assertRaisesRegex(ValueError, "--out must name a file in a temporary folder"):
+                        arxiv.checked_out(str(refused))
+                with mock.patch.object(arxiv, "temp_folders", return_value=[temp / "tmp"]):
+                    with self.assertRaisesRegex(ValueError, "--out must name"):
+                        arxiv.checked_out(str(temp / "research" / "a.json"))
 
 
 class Feed(unittest.TestCase):
@@ -832,6 +896,7 @@ class Saving(unittest.TestCase):
         # The default the skills rely on: run from anywhere in a workspace, text and PDFs land in its research/.
         root = self.folder.resolve()
         (root / "research").mkdir()
+        (root / "research" / "user-facts.md").write_text("", encoding="utf-8")
         nested = root / "notes" / "drafts"
         nested.mkdir(parents=True)
         page = ARTICLE.replace("A footnote.", "A footnote. " + "word " * 250)
@@ -1423,6 +1488,7 @@ class DebugEvents(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         (self.root / "research").mkdir()
+        (self.root / "research" / "user-facts.md").write_text("", encoding="utf-8")
         (self.root / "research" / ".debug").write_text("on", encoding="utf-8")
         before = Path.cwd()
         os.chdir(self.root)

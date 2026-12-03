@@ -392,6 +392,7 @@ class StopHook(unittest.TestCase):
 
     def test_a_missing_research_folder_stays_out_of_the_reason(self):
         self.research.mkdir()
+        (self.research / "user-facts.md").write_text("", encoding="utf-8")
         (self.research / ".debug").write_text("on", encoding="utf-8")
         before = Path.cwd()
         os.chdir(self.root)
@@ -686,7 +687,7 @@ class StopHook(unittest.TestCase):
         (self.research / "recap" / "recap-data.js").unlink()
         self.blocked()
         (self.research / "user-facts.md").unlink()
-        self.blocked()
+        self.blocked()  # no longer a workspace, so nothing is recorded
         self.assertEqual(
             self.debug_events(),
             [
@@ -694,7 +695,6 @@ class StopHook(unittest.TestCase):
                 self.stop_event("pass", "the recap page is up to date"),
                 self.stop_event("pass", "already stopped once this turn"),
                 self.stop_event("pass", "a research file can't be read"),
-                self.stop_event("pass", "not a paper workspace"),
             ],
         )
 

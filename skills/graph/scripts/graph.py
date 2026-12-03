@@ -1511,10 +1511,10 @@ def temp_folders():
 def checked_output(path):
     """The resolved path standing-due may write: a file inside the workspace's research/ folder, or one in a
     temporary folder outside the workspace, but never one that steers Claude. The workspace is the current folder or
-    the nearest parent with a research/ folder, if there is one."""
+    the nearest parent with research/user-facts.md, if there is one."""
     target = Path(path).resolve()
     here = Path.cwd().resolve()
-    root = next((folder for folder in (here, *here.parents) if (folder / "research").is_dir()), None)
+    root = next((folder for folder in (here, *here.parents) if (folder / "research" / "user-facts.md").is_file()), None)
     in_research = root is not None and root / "research" in target.parents
     in_temp = any(temp in target.parents for temp in temp_folders()) and (root is None or root not in target.parents)
     if not (in_research or (in_temp and savable_in_temp(target))) or steers_claude(target):

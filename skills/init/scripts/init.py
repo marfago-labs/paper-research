@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sys
 import unicodedata
 from pathlib import Path
@@ -46,12 +47,15 @@ GITIGNORE = [
 ]
 # Claude Code keeps at most 10,000 characters of a hook's output in context, so the lessons are cut well before that.
 LESSONS_LIMIT = 9000
+NO_LESSONS = "research/lessons.md is missing or can't be read, so no lessons are loaded."
 LESSONS_BEGIN = "--- research/lessons.md begins ---"
 LESSONS_END = "--- research/lessons.md ends ---"
 LESSONS_HEADER = (
     "## Lessons\n\n"
     "How to work with this user, from research/lessons.md. The user approved each lesson. Follow them as rules.\n"
 )
+# Said with the lessons, so a command run from another folder isn't taken for a missing or empty workspace.
+WORKSPACE_LINE = "This session's workspace is '{}'. Run the plugin's scripts from it or from a folder inside it.\n"
 # The files that later sessions read as instructions, and the tools that change them, with the input that names the
 # file. Every other file and tool is left to Claude Code's own permissions.
 GUARDED_FILES = ("lessons.md", "profile.md")
@@ -95,7 +99,8 @@ def gitignore_change(workspace):
 
 
 def set_up(workspace):
-    """Write the missing files, and print each one."""
+    """Write the missing files, and print the workspace and each one."""
+    print(f"workspace: {shown(workspace)}")
     for path, text in starter_files(workspace):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -109,16 +114,28 @@ def set_up(workspace):
 # --- what Claude is told at the start of a session ----------------------------------------------------------------
 
 
+def shown(folder):
+    """A folder's path for a message, on one line: a character that doesn't print, such as a line break, becomes ?,
+    so a folder's name can't add lines to what Claude is told."""
+    return "".join(char if char.isprintable() else "?" for char in str(folder))
+
+
 def rules():
     return (TEMPLATES / "rules.md").read_text(encoding="utf-8").strip() + "\n"
 
 
 def lessons(workspace):
-    """research/lessons.md, marked as the user's lessons, and cut so it fits in what Claude Code keeps."""
-    text = (workspace / RESEARCH / "lessons.md").read_text(encoding="utf-8").strip()
+    """The workspace, then research/lessons.md, marked as the user's lessons, and cut so it fits in what Claude Code
+    keeps. For a file that is missing or can't be read, the workspace is still named, and the plugin's own note says so
+    after the markers, as it isn't one of the user's lessons."""
+    note = ""
+    try:
+        text = (workspace / RESEARCH / "lessons.md").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):  # ValueError: bytes that aren't UTF-8
+        text, note = "", f"{NO_LESSONS}\n"
     if len(text) > LESSONS_LIMIT:
         text = text[:LESSONS_LIMIT] + "\n[cut: the rest of research/lessons.md is longer than a session loads]"
-    return f"{LESSONS_HEADER}\n{LESSONS_BEGIN}\n{text}\n{LESSONS_END}\n"
+    return f"{LESSONS_HEADER}{WORKSPACE_LINE.format(shown(workspace))}\n{LESSONS_BEGIN}\n{text}\n{LESSONS_END}\n{note}"
 
 
 # --- the hooks ---------------------------------------------------------------------------------------------------
@@ -286,7 +303,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description="Set up a paper-research workspace, or run one of its hooks.", allow_abbrev=False
     )
-    parser.add_argument("--workspace", type=Path, default=Path("."), help="workspace root (default: here)")
+    parser.add_argument("--workspace", type=Path, help="workspace root (default: here)")
     parser.add_argument(
         "--hook",
         choices=sorted(HOOKS),
@@ -300,9 +317,17 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.hook:
         return run_hook(args.hook, sys.stdin)
-    workspace = args.workspace.resolve()
+    workspace = (args.workspace or Path.cwd()).resolve()
     if not workspace.is_dir():
         print(f"error: workspace not found: '{workspace}'", file=sys.stderr)
+        return 2
+    outer = find_workspace(workspace)
+    if args.workspace is None and outer not in (None, workspace):
+        print(
+            f"error: this folder is inside the workspace '{shown(outer)}': run init there, or pass "
+            f"--workspace {shlex.quote(shown(workspace))} to start another one here",
+            file=sys.stderr,
+        )
         return 2
     set_up(workspace)
     print()

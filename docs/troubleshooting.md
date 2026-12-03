@@ -21,8 +21,14 @@ The sandbox only reaches arXiv and Semantic Scholar. Claude can still read GitHu
 
 ## Reading papers
 
-**`arxiv`: `no research/ folder here or in a parent folder; run the init skill`** (exit 2).
-You're in a folder that isn't a workspace. Open the workspace, or run `init` first.
+**`arxiv` or `scholar`: `no research workspace in '<folder>' or a parent folder`** (exit 2).
+The command saves into `research/` and ran in a folder that isn't in a workspace; the message names it. Run it from your workspace, or run `init` there if you have none. Searching and looking papers up work in any folder.
+
+**My lessons seem to be gone.**
+A second workspace was probably set up in another folder. Each session's lessons name the workspace they came from: open that folder, and your lessons are in its `research/lessons.md`. Delete the other `research/` folder once you've checked it holds nothing you want.
+
+**`init`: `this folder is inside the workspace`** (exit 2).
+Run `init` in the workspace it names. To start a separate one in this folder, ask for it, so Claude passes `--workspace`.
 
 **`arxiv`: `no HTML version at ...; use the pdf command instead`** (exit 3).
 arXiv has no HTML version of this paper, which is common for older papers. Claude downloads the PDF and reads it instead. Figures are only available that way, too.
@@ -32,6 +38,9 @@ arXiv is limiting requests. The script spaces its requests by 3 seconds and retr
 
 **`scholar`: `HTTP 429`.**
 Semantic Scholar limits requests from anyone without an API key, and `search` most of all, so without a key the script doesn't retry a refused search. Set `SEMANTIC_SCHOLAR_API_KEY` in your environment (request one at semanticscholar.org). Until then, Claude finds candidates with arXiv search and looks up their citation counts in one `batch` call, which retries, and says so. Such a list covers only arXiv papers, and only those its queries found. Other requests to Semantic Scholar can be refused too, so some details and citation links may be missing. Ask again later.
+
+**`arxiv` or `scholar`: `can't use '<folder>' to space requests`** (exit 1).
+The folder that keeps the file spacing requests, `.cache` in your workspace or `~/.cache/paper-research/` outside one, can't be used. The message gives the cause: often a file with that name, or one in its path. Remove or rename that file, and ask again.
 
 **`scholar`: `gave up ... after about 90 seconds`.**
 Semantic Scholar kept refusing. Try again later.

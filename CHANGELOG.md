@@ -6,6 +6,24 @@ All notable changes to the plugin are listed here, newest first. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- Searching and looking papers up no longer need a workspace.
+
+### Fixed
+
+- A command run outside the workspace could lead to a second, empty workspace, so that your lessons seemed lost. The
+  lessons loaded at the start of a session now name the workspace, `init` prints the folder it sets up and refuses one
+  inside another workspace, and the error for a missing workspace names the folder it looked in. The scripts and the
+  debug log now tell a workspace the way the session does, by `research/user-facts.md`, so a project's own `research/`
+  folder inside a workspace isn't taken for it.
+- A search or lookup ended with a traceback when the folder that spaces requests (`.cache`, or
+  `~/.cache/paper-research/` outside a workspace) couldn't be used. It now says which folder and why.
+- A paper read or skimmed only in part, such as without its appendices, could be marked `done`. It is now marked
+  `partial`, with the sections read in its summary.
+- The artifact search could be skipped and reported as "not searched". That now needs something that stopped the
+  search, such as a failed request.
+
 ## [0.5.0] - 2026-11-24
 
 To update from 0.4.0: `arxiv.py paper` and `s2.py batch` now print `{"papers": [...]}`, so a `batch` file saved in
