@@ -105,6 +105,10 @@ There is no hidden model. The personalization is in files you control, and it is
 
 CI runs linters and formatters, complexity limits, static analysis, a secret scan, unit tests on Linux with Python 3.9, 3.12, and 3.13 and on Windows with 3.13, 100% coverage, and behaviour scenarios. Mutation tests run locally. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run each check.
 
+## How it is developed
+
+I try every change in a separate beta repository first, with its own releases, and port it here once it has passed the same checks. That is why some version numbers were never released here: this repository goes from 0.5.0 to 0.6.3. Issues and pull requests are welcome here.
+
 ## Licence
 
 Apache 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Versions 0.1.0 and 0.2.0 were released under MIT, and are also available under Apache 2.0.
