@@ -20,6 +20,35 @@ Feature: A knowledge graph that stays trustworthy as it grows
     When I run graph dupes
     Then the output mentions "no likely duplicates"
 
+  Scenario: What a paper's extraction holds can be listed, so what is missing shows, and each model version is its own entity
+    Given the graph holds a paper "Paper X" with id "paper:2401.00003"
+    When I run graph add --type model --name "Qwen3-32B" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
+    Then the command succeeds
+    When I run graph add --type model --name "Qwen3-235B" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
+    Then the command exits with code 3
+    And the error mentions "model:qwen3-32b"
+    When I run graph add --type model --name "Qwen3-235B" --distinct "Qwen3-32B" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
+    Then the command succeeds
+    When I run graph neighbours "Paper X"
+    Then the output mentions "Qwen3-32B"
+    And the output mentions "Qwen3-235B"
+    And the output does not mention "Llama"
+    When I run graph add --type model --name "Llama-3-8B" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
+    Then the command succeeds
+    When I run graph neighbours "Paper X"
+    Then the output mentions "Llama-3-8B"
+
+  Scenario: A paper that only another paper builds on is still listed as not extracted, and its links point at it
+    Given the graph holds a paper "Paper X" with id "paper:2401.00003"
+    And the graph holds a paper "Paper Y" with id "paper:2401.00004"
+    When I run graph link paper:2401.00004 builds-on paper:2401.00003 --source "ARXIV:2401.00004, section 2" --status verified
+    Then the command succeeds
+    When I run graph islands
+    Then the output mentions "paper:2401.00003"
+    When I run graph neighbours "Paper X"
+    Then the output mentions "<- builds-on <- Paper Y"
+    And the output does not mention "->"
+
   Scenario: Papers with different arXiv ids are added without asking, a similar title with none is still held, and the same id with a version is refused
     Given the graph holds a paper "A Survey on Query Planning" with id "paper:2411.00001"
     When I run graph add --type paper --name "Judging Query Planning" --slug 2306.00002 --no-authors "test"

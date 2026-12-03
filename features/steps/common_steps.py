@@ -24,6 +24,11 @@ def output_mentions(context, text):
     assert text in context.result.out, f"{text!r} not in output:\n{context.result.out}"
 
 
+@then('the output does not mention "{text}"')
+def output_does_not_mention(context, text):
+    assert text not in context.result.out, f"{text!r} in output:\n{context.result.out}"
+
+
 @then('the error mentions "{text}"')
 def error_mentions(context, text):
     assert text in context.result.err, f"{text!r} not in error:\n{context.result.err}"

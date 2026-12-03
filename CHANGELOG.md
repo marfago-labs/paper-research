@@ -9,6 +9,9 @@ All notable changes to the plugin are listed here, newest first. The format foll
 ### Changed
 
 - Searching and looking papers up no longer need a workspace.
+- After extracting a paper, Claude goes through its tables and lists again, such as baselines, models, judges,
+  tools and datasets, compares them with what is linked to the paper, and adds what is missing. Nothing in the graph
+  can tell what a paper holds that it lacks, and a long text is easy to extract only in part.
 
 ### Fixed
 
