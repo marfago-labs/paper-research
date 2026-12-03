@@ -52,7 +52,7 @@ npm run format:check --prefix tools/js                                          
 npm run validate-plugin --prefix tools/js                                        # Claude Code's plugin checks
 
 for t in skills/*/scripts/test_*.py evals/*/test_*.py tools/test_*.py; do python "$t"; done   # unit tests
-python evals/dedup/evaluate.py --split dev                                       # duplicate detection
+python evals/dedup/evaluate.py --split dev --strict                              # duplicate detection
 npm test --prefix tools/js && npm run coverage --prefix tools/js                 # page tests, 100%
 coverage run --branch --include="*/graph.py" skills/graph/scripts/test_graph.py && coverage report --fail-under=100
 behave features                                                                  # behaviour

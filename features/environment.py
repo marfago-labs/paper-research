@@ -14,6 +14,7 @@ SCRIPTS = {
     "recap": REPO / "skills" / "recap" / "scripts" / "recap.py",
     "init": REPO / "skills" / "init" / "scripts" / "init.py",
     "debug": REPO / "skills" / "debug" / "scripts" / "debuglog.py",
+    "evaluate": REPO / "evals" / "dedup" / "evaluate.py",
     "arxiv": REPO / "skills" / "arxiv" / "scripts" / "arxiv.py",
     "scholar": REPO / "skills" / "scholar" / "scripts" / "s2.py",
 }

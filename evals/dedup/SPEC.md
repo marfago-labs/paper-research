@@ -118,6 +118,20 @@ hyphen or zero-width space), and another of its names in brackets (`Deep Graph I
   most 10% of the time. Same-name and alias-collision pairs are not in the sheet: two people called `Jing Chen` can't be
   told apart by reading.
 
+### Hand-written pairs
+
+`data/hand-pairs.jsonl` holds what the public sources can't give, in two kinds of its own, so that the figures of the
+other kinds stay as they were. They have the format of section 2, are read with the other pairs, and are not rebuilt.
+
+| Kind | Label | Existing → new | Source |
+|---|---|---|---|
+| hand look-alike | different | a name the check held for a decision → the new name it was held against, such as `SWE-Bench Verified` → `CaP-Bench`, eight benchmarks → `MT-Bench`, and `Rowan Tevik` against 13 authors | Names that a graph held and that the check had to keep apart, written by hand. Their Semantic Scholar ids were not recorded, so the author pairs carry placeholder ids that differ, as real ones do. Twelve more author pairs have invented names and ids that differ |
+| two profiles | same | one person under two Semantic Scholar profiles → ids that differ | Invented names (`Marta Example`), since no real person should be named to say the profile was split |
+
+The look-alike pairs hold what a change to the similarity should stop asking about. The two-profile pairs are the cost
+of not holding a similar name whose ids conflict: they must still be asked about. Each group of pairs that share a name
+is in one split, as below.
+
 ### Split
 
 Dev and test, by entity: pairs that share an entity, directly or through other pairs, go to the same split, so no
@@ -126,7 +140,7 @@ kind of a handful of pairs is shared evenly too. CI reports dev; test is read on
 
 ## 4. Report
 
-For each run (ids, names only), by kind and by kind and type, with counts (`evaluate.py`):
+For each run (ids, names only), by kind and by kind and type, with counts (`evaluate.py`). The hand-written kinds are rows of their own and are not part of any figure of another kind:
 
 | Rate | Over | Counts as bad |
 |---|---|---|
@@ -146,6 +160,7 @@ pairs without changing `graph.py`. A setting that wins is adopted by editing `gr
 
 - `--threshold`: the similarity threshold, `graph.SIMILARITY` (0.5 today). Several values give one report each.
 - `--alias-rule ask|refuse`: what a name equal to an alias does (ask today; refuse is the change of section 5).
+- `--strict`: exit 1 when a known-alias or messy pair is added as a new entity, naming each (section 6).
 
 With more than one setting, the report also lists the pairs whose outcome changed from the first setting, in both
 directions. That list, not a single number, is what a change is judged on.
@@ -164,7 +179,11 @@ of the two rates, because the kinds are filled to targets, not in the proportion
 added. It is chosen on dev and confirmed on test, so it isn't tuned to the pairs that judge it. The look-alike rate
 follows the look-alike rules, so the choice inherits their bias.
 
-The limit is an open decision (section 8).
+**Where the rule stands.** At the 5% limit the rule picks 0.45 on dev (24 of 500 missed, 4.8%), but 0.45 misses 27 of
+500 (5.4%) on test, and it asks needlessly on 328 look-alike pairs on dev against 300 at 0.5. The threshold in `graph.py`,
+0.5, misses 26 of 500 (5.2%) on dev and 30 of 500 (6.0%) on test. The two intervals almost coincide (3.2 to 7.0% against
+3.6 to 7.5% on dev), so 0.45 is no better, only different. **0.5 stays**, with the limit not met, until a change to how
+names are compared moves the whole curve; the rule is then applied again on dev and confirmed on test.
 
 ### Examples
 
@@ -176,11 +195,14 @@ The limit is an open decision (section 8).
 3. Same-name pairs on dev, names only: all 165 refuse, a wrong merge each, since nothing tells two `Jing Chen`s apart by
    name. With ids, 79 of them, those where both people have an ORCID, are asked instead, and 86 are still refused.
 
-## 5. First change to judge
+## 5. A change not yet judged
 
-A name equal to another entity's alias is refused, like an equal name, instead of asked about. Judged by the
-known-alias pairs (asks saved) against the alias-collision and same-name pairs (wrong merges added), on test, before
-`graph.py` changes.
+A name equal to another entity's alias could be refused, like an equal name, instead of asked about
+(`--alias-rule refuse`). It would be judged by the known-alias pairs (asks saved) against the alias-collision and
+same-name pairs (wrong merges added), on test, before `graph.py` changes. The data can't judge it yet: there are 4
+alias-collision pairs on dev and 5 on test, against a target of 300 (section 2), because only DBLP and Wikidata give
+two different things an alias in common. No change is proposed until a source with more of them is found, and the
+option stays so that the question can be measured.
 
 ## 6. Where it runs
 
@@ -189,7 +211,10 @@ known-alias pairs (asks saved) against the alias-collision and same-name pairs (
 file and of `pairs.jsonl`. The cache is not committed, and the sources change, so a rebuild without it gives other
 pairs. CI never downloads anything, and the files in `data/` are frozen:
 rebuilt, never edited, with the reason in the commit. CI runs the evaluation on dev at the default settings on every
-push and writes the report to the job summary. It only reports; it never fails the build.
+push and writes the report to the job summary. It fails the build, with `--strict`, when a known-alias or messy pair is
+added as a new entity: each has one right answer, and none is missed today, with ids or with names only, on dev or on
+test. Every other rate is only reported, since the rest is a trade between rates and is judged when a change is
+proposed.
 
 ## 7. Known limits
 
@@ -203,5 +228,5 @@ push and writes the report to the job summary. It only reports; it never fails t
 
 | Decision | Proposal |
 |---|---|
-| Limit on missed duplicates when choosing the threshold | 5% of similar-name pairs |
-| `MAX_SAME`, below which Jev's "same thing" drops a second name | 0.2 until the hand check of 200 pairs sets it |
+| Limit on missed duplicates when choosing the threshold | 5% of similar-name pairs. Not met at 0.5 (section 4); 0.5 stays until names are compared differently |
+| `MAX_SAME`, below which Jev's "same thing" drops a second name | 0.2, a known compromise: the hand check is done (section 3), and at 0.2 the names it removes were the same thing 3 times in 19, above the 10% allowed |

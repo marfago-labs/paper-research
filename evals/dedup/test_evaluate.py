@@ -3,7 +3,9 @@
 import contextlib
 import io
 import json
+import os
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +24,10 @@ def side(name, aliases=(), ids=None, gold="g"):
 def pair(kind, label, existing, new, split="dev", **extra):
     row = {"kind": kind, "label": label, "type": "tool", "source": "wikidata", "split": split}
     return {**row, **extra, "existing": existing, "new": {k: v for k, v in new.items() if k != "aliases"}}
+
+
+def describe_pair(row):
+    return f"{row['existing']['name']} -> {row['new']['name']} ({row['kind']})"
 
 
 def pairs():
@@ -226,6 +232,200 @@ class Running(unittest.TestCase):
             code = ev.main(["--pairs", str(folder / "none.jsonl")])
         self.assertEqual(code, 2)
         self.assertIn("no pairs at", said.getvalue())
+
+    def test_strict_fails_only_when_a_known_alias_or_messy_pair_is_added_as_new(self):
+        folder = self.folder()
+        file = folder / "pairs.jsonl"
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(self.run_main("--pairs", file, "--strict")[0], 0)
+        self.assertEqual(said.getvalue(), "")
+        # A messy pair whose two names share nothing: the check can't find it, so it is added as a new entity.
+        missed = pair("messy", "same", side("Zorbit"), side("Quentra"), messy="case")
+        file.write_text(json.dumps(missed) + "\n", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            code, printed = self.run_main("--pairs", file, "--strict")
+            self.assertEqual(self.run_main("--pairs", file)[0], 0)  # without --strict it only reports
+        self.assertEqual(code, 1)
+        lines = said.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)  # once for each run, with ids and with names only
+        self.assertIn("missed: ids, threshold 0.5, alias rule ask: Zorbit -> Quentra (messy: case)", lines[0])
+        self.assertIn("missed: names only, ", lines[1])
+        self.assertIn("1 pairs.", printed)
+
+    def test_the_known_alias_and_messy_pairs_of_the_committed_set_are_all_found(self):
+        for split in ("dev", "test"):
+            with self.subTest(split):
+                pairs_of_split = [row for row in ev.load_pairs(ev.PAIRS) if row["split"] == split]
+                settings = ev.settings_of([graph.SIMILARITY], ev.ALIAS_RULES)
+                self.assertEqual(ev.missed_sure(pairs_of_split, ev.replay(pairs_of_split, settings)), [])
+
+    def test_the_console_is_set_to_utf_8_so_a_name_it_cannot_hold_can_be_written(self):
+        for stream_name in ("stdout", "stderr"):
+            with self.subTest(stream_name):
+                raw = io.BytesIO()
+                console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+                with mock.patch.object(sys, stream_name, console):
+                    ev.use_utf_8()
+                    print("岭 Li", file=console)
+                    console.flush()
+                self.assertEqual(raw.getvalue().decode("utf-8").strip(), "岭 Li")
+
+    def test_a_stream_that_cannot_change_its_encoding_is_left_alone(self):
+        with mock.patch.object(sys, "stdout", io.StringIO()), mock.patch.object(sys, "stderr", io.StringIO()):
+            ev.use_utf_8()  # a StringIO has no reconfigure; nothing is raised
+
+    def test_calling_main_leaves_the_encoding_of_the_runners_streams_alone(self):
+        folder = self.folder()
+        raw = io.BytesIO()
+        console = io.TextIOWrapper(raw, encoding="cp1252")
+        with mock.patch.object(sys, "stdout", console), mock.patch.object(sys, "stderr", io.StringIO()):
+            ev.main(["--pairs", str(folder / "pairs.jsonl")])
+        self.assertEqual(console.encoding, "cp1252")
+
+    def test_run_as_a_script_on_a_console_that_cannot_hold_a_name_it_still_prints_it(self):
+        folder = self.folder()
+        file = folder / "pairs.jsonl"
+        wide = pair("look-alike", "different", side("岭 Li"), side("岭 Lin"))
+        file.write_text(json.dumps(wide, ensure_ascii=False) + "\n", encoding="utf-8")
+        done = subprocess.run(
+            [
+                sys.executable,
+                ev.__file__,
+                "--pairs",
+                str(file),
+                "--alias-rule",
+                "ask",
+                "refuse",
+                "--threshold",
+                "0.5",
+                "0.9",
+            ],
+            capture_output=True,
+            env={**os.environ, "PYTHONIOENCODING": "cp1252"},  # what a default Windows console gives
+        )
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        self.assertIn("岭 Li -> 岭 Lin".encode(), done.stdout)
+
+    def test_a_damaged_pairs_file_stops_with_a_message_that_names_the_line(self):
+        good = json.dumps(pair("look-alike", "different", side("A"), side("B")))
+        damaged = {
+            "not JSON": ("{not json", "line 2: Expecting property name"),
+            "not an object": ("[1]", "line 2: not an object"),
+            "no label": (json.dumps({"kind": "same name"}), "line 2: no 'label'"),
+            "a messy pair without its change": (
+                json.dumps(pair("messy", "same", side("A"), side("B"))),
+                "line 2: a messy pair needs 'messy'",
+            ),
+            "a side without a name": (
+                json.dumps({**pair("look-alike", "different", side("A"), side("B")), "new": {"gold": "g"}}),
+                "line 2: 'new' has no name",
+            ),
+            "a side that is not an object": (
+                json.dumps({**pair("look-alike", "different", side("A"), side("B")), "existing": "A"}),
+                "line 2: 'existing' has no name",
+            ),
+        }
+        folder = self.folder()
+        for case, (line, message) in damaged.items():
+            with self.subTest(case):
+                file = folder / "damaged.jsonl"
+                file.write_text(good + "\n" + line + "\n", encoding="utf-8")
+                with contextlib.redirect_stderr(io.StringIO()) as said:
+                    code, printed = self.run_main("--pairs", file, "--strict")
+                self.assertEqual((code, printed), (2, ""))
+                self.assertIn(f"can't use the pairs at {file}: {message}", said.getvalue())
+                self.assertNotIn("Traceback", said.getvalue())
+
+    def test_blank_lines_in_the_pairs_file_are_skipped_and_an_empty_file_gives_an_empty_report(self):
+        folder = self.folder()
+        file = folder / "blank.jsonl"
+        file.write_text("\n  \n", encoding="utf-8")
+        self.assertEqual(ev.load_pairs(file), [])
+        code, printed = self.run_main("--pairs", file, "--sweep", "--strict")
+        self.assertEqual(code, 0)
+        self.assertIn("0 pairs.", printed)
+        self.assertIn("none of them", printed)
+
+    def test_strict_is_not_vacuous_on_the_committed_pairs(self):
+        # At threshold 0.9 similarity no longer holds a messy name, so the committed pairs fail it, and only those.
+        dev = [row for row in ev.load_pairs(ev.PAIRS) if row["split"] == "dev"]
+        found = ev.missed_sure(dev, ev.replay(dev, ev.settings_of([0.9], ["ask"])))
+        self.assertGreater(len(found), 0)
+        self.assertEqual({pair_["kind"] for _, _, pair_ in found} - set(ev.SURE), set())
+        self.assertEqual({run for run, _, _ in found}, set(ev.RUNS))
+
+    def test_the_default_reads_the_generated_pairs_and_the_hand_written_ones(self):
+        self.assertEqual(ev.parse_args([]).pairs, [str(ev.PAIRS), str(ev.HAND)])
+        everything = ev.loaded(ev.parse_args([]).pairs)
+        kinds = {row["kind"] for row in everything}
+        self.assertTrue({"hand look-alike", "two profiles", "messy", "similar name"} <= kinds)
+        self.assertEqual(len(everything), len(ev.load_pairs(ev.PAIRS)) + len(ev.load_pairs(ev.HAND)))
+
+    def test_several_pairs_files_are_read_in_order_and_the_first_unusable_one_is_named(self):
+        folder = self.folder()
+        good = folder / "pairs.jsonl"
+        damaged = folder / "damaged.jsonl"
+        damaged.write_text("{not json\n", encoding="utf-8")
+        rows = ev.load_pairs(good)
+        self.assertEqual(ev.loaded([good, good]), rows + rows)
+        for second, message in ((folder / "none.jsonl", f"no pairs at {folder / 'none.jsonl'}"), (damaged, "line 1")):
+            with self.subTest(message), contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertIsNone(ev.loaded([good, second]))
+                self.assertIn(message, said.getvalue())
+                self.assertEqual(said.getvalue().count("\n"), 1)
+
+    def test_the_hand_written_pairs_are_complete_and_labelled_as_their_kind_says(self):
+        rows = ev.load_pairs(ev.HAND)
+        labels = {"hand look-alike": "different", "two profiles": "same"}
+        self.assertEqual({row["kind"] for row in rows}, set(labels))
+        for row in rows:
+            self.assertEqual(row["label"], labels[row["kind"]], describe_pair(row))
+            self.assertIn(row["split"], ("dev", "test"))
+        for split in ("dev", "test"):
+            self.assertEqual({row["kind"] for row in rows if row["split"] == split}, set(labels), split)
+
+    def test_no_name_of_the_hand_written_pairs_is_in_pairs_of_both_splits(self):
+        sides = {}
+        for row in ev.load_pairs(ev.HAND):
+            for side in ("existing", "new"):
+                sides.setdefault((row["type"], graph.loose(row[side]["name"])), set()).add(row["split"])
+        self.assertEqual([name for name, splits in sides.items() if len(splits) > 1], [])
+
+    def test_every_hand_written_author_has_a_semantic_scholar_id_and_each_pair_has_two_that_differ(self):
+        authors = [row for row in ev.load_pairs(ev.HAND) if row["type"] == "author"]
+        self.assertGreaterEqual(len(authors), 30)
+        for row in authors:
+            ids = (row["existing"]["ids"].get("s2"), row["new"]["ids"].get("s2"))
+            self.assertTrue(all(ids) and ids[0] != ids[1], describe_pair(row))
+            self.assertEqual(
+                graph.conflicting_ids(
+                    ev.entity(row["existing"], "author", "e", True), ev.entity(row["new"], "author", "n", True)
+                ),
+                ["s2"],
+            )
+
+    def test_the_two_profile_pairs_are_the_same_person_with_a_similar_name_that_is_not_the_same_name(self):
+        for row in ev.load_pairs(ev.HAND):
+            if row["kind"] == "two profiles":
+                with self.subTest(describe_pair(row)):
+                    self.assertGreaterEqual(graph.similarity(row["existing"]["name"], row["new"]["name"]), 0.5)
+
+    def test_each_hand_look_alike_pair_is_one_the_check_holds_for_a_decision(self):
+        rows = [row for row in ev.load_pairs(ev.HAND) if row["kind"] == "hand look-alike"]
+        settings = ev.settings_of([graph.SIMILARITY], ["ask"])
+        found = ev.by_kind(rows, ev.replay(rows, settings)["names only"][settings[0]])
+        self.assertEqual(set(found["hand look-alike"]), {("different", "ask")})
+        self.assertEqual(sum(found["hand look-alike"].values()), len(rows))
+
+    def test_the_hand_written_kinds_are_rows_of_their_own_and_leave_the_other_figures_alone(self):
+        generated = [row for row in ev.load_pairs(ev.PAIRS) if row["split"] == "dev"]
+        every = [row for row in ev.loaded([ev.PAIRS, ev.HAND]) if row["split"] == "dev"]
+        settings = ev.settings_of([graph.SIMILARITY], ["ask"])
+        before = ev.by_kind(generated, ev.replay(generated, settings)["names only"][settings[0]])
+        after = ev.by_kind(every, ev.replay(every, settings)["names only"][settings[0]])
+        for kind, counts in before.items():
+            self.assertEqual(after[kind], counts, kind)
+        self.assertEqual(set(after) - set(before), {"hand look-alike", "two profiles"})
 
     def test_the_committed_pairs_load(self):
         found = ev.load_pairs(ev.PAIRS)

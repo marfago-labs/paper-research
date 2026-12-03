@@ -38,6 +38,7 @@ def pair(kind, first, second, label="same", aliases=()):
         "source": "wikidata",
         "existing": {"gold": "a", "name": first, "aliases": list(aliases), "ids": {}},
         "new": {"gold": "b", "name": second, "ids": {}},
+        **({"messy": "case"} if kind == "messy" else {}),
     }
 
 
