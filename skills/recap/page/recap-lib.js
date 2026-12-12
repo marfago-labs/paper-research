@@ -302,6 +302,35 @@
       .join("");
   }
 
+  // The graph's entity types, the largest first, each with its entities, the most linked to papers first and then by
+  // name: what the graph tab's side panel lists before anything is selected.
+  function typeGroups(graph) {
+    const papers = new Set(graph.entities.filter((e) => e.type === "paper").map((e) => e.id));
+    const linked = new Map();
+    for (const { from, to } of graph.relations) {
+      for (const [one, other] of [
+        [from, to],
+        [to, from],
+      ]) {
+        if (!papers.has(other)) continue;
+        if (!linked.has(one)) linked.set(one, new Set());
+        linked.get(one).add(other);
+      }
+    }
+    const papersOf = (id) => (linked.has(id) ? linked.get(id).size : 0);
+    const groups = groupBy(graph.entities, (e) => e.type);
+    return [...groups.keys()]
+      .sort((a, b) => groups.get(b).length - groups.get(a).length || a.localeCompare(b))
+      .map((type) => ({
+        type,
+        count: groups.get(type).length,
+        entities: groups
+          .get(type)
+          .map((e) => ({ id: e.id, name: e.name, papers: papersOf(e.id) }))
+          .sort((a, b) => b.papers - a.papers || a.name.localeCompare(b.name)),
+      }));
+  }
+
   // Days between the last fact in user-facts.md and the newest paper, pin or insight before the page says so.
   const QUIET_DAYS = 2;
 
@@ -372,6 +401,7 @@
     staleStatus,
     hashName,
     groupBy,
+    typeGroups,
     buildRecap,
     renderPaperList,
   });

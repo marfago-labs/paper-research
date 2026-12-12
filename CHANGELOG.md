@@ -8,6 +8,10 @@ All notable changes to the plugin are listed here, newest first. The format foll
 
 ### Added
 
+- The recap page's Graph tab lists the entity types with their counts in the panel beside the drawing, before anything
+  is selected. Each type opens to the names of its entities, the most linked to papers first and at most 50, and a
+  click selects one. A button on a selected entity, or a tap on the background, goes back to the list, which keeps
+  the type you had open and leaves out the types the filter bar hides.
 - The report that ends `read`'s extraction now names the new entities, grouped by type with one line per type, so you
   can check the extraction while the paper is fresh. The authors are given as a count, and a group of more than 8 is
   cut short; `graph.py list --paper PAPER --type TYPE` shows a group in full.

@@ -112,6 +112,6 @@ Ask Claude in plain words. It uses these, and cites the source of each connectio
 - **How two things connect:** `path`, the shortest chain between them.
 - **What's in the graph:** `stats`, `search`.
 
-The recap page's Graph tab is the visual version: search, filter by type, and click an entity to see its connections and where each one comes from.
+The recap page's Graph tab is the visual version: search, filter by type, and click an entity to see its connections and where each one comes from. Before you select anything, the panel beside the drawing lists the types with their counts, and each opens to the names of its entities, the most linked to papers first, so you can browse without knowing a name. Types the filter bar hides are left out, and "All entities" above a selected entity, or a tap on the background, brings the list back.
 
 For every option of every command, see the [command reference](reference.md#graph).
