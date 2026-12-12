@@ -6,6 +6,41 @@ All notable changes to the plugin are listed here, newest first. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- The report that ends `read`'s extraction now names the new entities, grouped by type with one line per type, so you
+  can check the extraction while the paper is fresh. The authors are given as a count, and a group of more than 8 is
+  cut short; `graph.py list --paper PAPER --type TYPE` shows a group in full.
+- `graph.py list` shows what the graph holds without a name to search for. Alone, it counts the entities of each type;
+  `--type TYPE` lists those of a type, `--paper PAPER` lists what is linked to a paper, and the two can be combined.
+  Each line has the id, the name, its other names and the number of papers it is linked to, the most linked first, cut
+  after 50 lines unless `--all` is given. The `graph` skill now has Claude answer questions about the reading, such as
+  "have we seen X?" or "which papers use Y?", from the graph before the web or memory.
+
+### Changed
+
+- `add` takes every link of the new entity in one command: `--link-to` and `--link-from` can be repeated and mixed, and
+  each link takes its own `--source` and `--status`, in the order given. A link given twice is refused, and every link
+  is checked first, so one refused link saves nothing.
+- Adding an entity no longer asks about a similar name alone when the data already tells the two apart: an arXiv,
+  Semantic Scholar, ORCID, GitHub or Hugging Face id that differs (for papers, only arXiv ids; never for authors, whom
+  Semantic Scholar sometimes splits across two profiles), or, for a model, dataset, tool or method, names that differ
+  only in a size or a version (`Llama-3.2-1B` and `Llama-3.2-8B`, `GPT-4` and `GPT-5`, `Mixtral-8x7B` and
+  `Mixtral-8x22B`). A letter or a suffix (`GPT-4o`, `-Instruct`), a size written two ways (`8B` and `8.0B`) and a number
+  before `shot` are still asked about. A tool that moved repository is now added as a new entity, and `dupes` doesn't
+  list it, as it judges pairs by the same rules.
+- Ids written another way, such as `S2:123`, a GitHub or DOI address, a link to a page of a repository or an arXiv id
+  with its version, are one id. A link into a folder of a repository keeps the folder, and a link to a file keeps the
+  file name, except a README, which is its folder, so two things in one repository are two ids.
+
+### Fixed
+
+- Stated preferences and ways of working are logged in `research/user-facts.md` whatever the session is about. Only
+  questions about the plugin itself or its setup may be skipped; a session on debugging, testing the plugin or a
+  release no longer counts as setup. The recap page also says when papers, pins or insights were added but no fact
+  was logged for two days or more. The check that runs when Claude finishes a turn names the same gap when it asks
+  Claude to log the session's facts.
+
 ## [0.6.3] - 2026-12-03
 
 ### Changed

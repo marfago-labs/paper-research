@@ -399,6 +399,442 @@ class CommandLine(CommandLineBase):
         self.assertEqual(stopped.exception.code, 0)
 
 
+class SiblingVersions(unittest.TestCase):
+    SIBLINGS = (
+        ("Llama-3.2-1B", "Llama-3.2-8B"),
+        ("MobileLLM-125M", "MobileLLM-1.5B"),
+        ("llama-3-8b", "llama-3-70b"),
+        ("Llama 3 8B", "Llama 3 70B"),
+        ("GPT 175B", "GPT 1T"),
+        ("GPT-4", "GPT-5"),
+        ("Model v5", "Model v6"),
+        ("Claude 3", "Claude 3.5"),
+        ("Llama-3.1-8B", "Llama-3.2-8B"),
+        ("Llama-3-8B-Instruct", "Llama-3-70B-Instruct"),
+        ("7B Chat", "13B Chat"),
+        ("Qwen3-8B", "Qwen3-14B"),
+        ("Qwen3-0.6B", "Qwen2-0.6B"),
+        ("Llama 3 8B", "Llama 2 8B"),
+        ("Mixtral-8x7B", "Mixtral-8x22B"),
+        ("Llama 3.10", "Llama 3.1"),
+        ("ResNet50", "ResNet101"),
+        ("ICML 2024", "ICML 2025"),
+        ("SWE-bench v1", "SWE-bench v2"),
+    )
+    NOT_SIBLINGS = (
+        ("GPT-4", "GPT-4o"),
+        ("Llama-3.2-1B", "Llama-3.2-1B-Instruct"),
+        ("Llama-3-8B-Instruct", "Llama-3-8B-Base"),
+        ("BERT-base", "BERT-large"),
+        ("Llama-3-8B", "Llama-3.1-70B"),  # both the generation and the size differ
+        ("Model 2024-08", "Model 2025-01"),
+        ("Jing Chen", "Jing Chen 0001"),  # a token on one side only
+        ("Wav2Vec", "Wav2Vec2"),
+        ("3", "4"),  # nothing is left once the token is gone
+        ("8B", "70B"),
+        ("Llama-3-8B", "Mistral-3-8B"),
+    )
+    SAME_THING = (  # one size or version written two ways
+        ("Llama 8B", "Llama 8.0B"),
+        ("Llama 8B", "Llama 8 B"),
+        ("1.5B", "1500M"),
+        ("Model 1.5B", "Model 1500M"),
+        ("Claude 3", "Claude 3.0"),
+        ("Model v2", "Model 2"),
+        ("Llama 3", "Llama-3"),
+        ("V2 Net", "v2 net"),
+        ("Llama Two", "Llama 2"),  # a version in words has no token
+        ("GPT-II", "GPT-2"),
+        ("WMT14 En-De", "WMT 2014 En-De"),  # a year written short and in full
+        ("CoNLL-03", "CoNLL-2003"),
+        ("VOC07", "VOC 2007"),
+        ("WMT'14", "WMT 2014"),
+        ("MMLU 5-shot", "MMLU 0-shot"),  # a setting, not a version
+        ("GSM8K (8-shot)", "GSM8K"),
+    )
+
+    def test_names_that_differ_only_in_a_size_or_version_are_siblings_either_way_round(self):
+        for a, b in self.SIBLINGS:
+            with self.subTest(a=a, b=b):
+                self.assertTrue(graph.sibling_versions(a, b))
+                self.assertTrue(graph.sibling_versions(b, a))
+
+    def test_any_other_difference_is_not(self):
+        for a, b in self.NOT_SIBLINGS:
+            with self.subTest(a=a, b=b):
+                self.assertFalse(graph.sibling_versions(a, b))
+                self.assertFalse(graph.sibling_versions(b, a))
+
+    def test_one_size_or_version_written_two_ways_is_not_two_siblings(self):
+        for a, b in self.SAME_THING:
+            with self.subTest(a=a, b=b):
+                self.assertFalse(graph.sibling_versions(a, b))
+                self.assertFalse(graph.sibling_versions(b, a))
+
+    def test_different_years_are_siblings(self):
+        for a, b in (("WMT 2014", "WMT 2015"), ("WMT14", "WMT15"), ("VOC07", "VOC 2012"), ("CoNLL-03", "CoNLL-2002")):
+            with self.subTest(a=a, b=b):
+                self.assertTrue(graph.sibling_versions(a, b))
+
+    def test_a_year_in_full_means_its_last_two_digits(self):
+        for text, parts in (("2014", (14,)), ("1999", (99,)), ("2003", (3,)), ("03", (3,)), ("2100", (2100,))):
+            with self.subTest(text=text):
+                self.assertEqual(graph.token_value(graph.SIZE_OR_VERSION.search(text)), ("version", parts))
+
+    def test_a_size_means_its_number_in_its_unit(self):
+        for text, number in (
+            ("1K", 10**3),
+            ("1M", 10**6),
+            ("1B", 10**9),
+            ("1T", 10**12),
+            ("1.5B", 15 * 10**8),
+            ("8x7B", 56 * 10**9),
+            ("2x3K", 6 * 10**3),
+            ("3x2.5M", 75 * 10**5),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(graph.token_value(graph.SIZE_OR_VERSION.search(text)), ("size", number))
+
+    def test_sizes_that_are_equal_in_other_units_are_one_size(self):
+        for a, b in (
+            ("Net-1000K", "Net-1M"),
+            ("Net-1000M", "Net-1B"),
+            ("Net-1000B", "Net-1T"),
+            ("Net-2x3B", "Net-6B"),
+            ("Net-8x7B", "Net-56B"),
+        ):
+            with self.subTest(a=a, b=b):
+                self.assertFalse(graph.sibling_versions(a, b))
+
+    def test_sizes_one_unit_apart_or_nearly_equal_are_siblings(self):
+        for a, b in (
+            ("Net-1K", "Net-1M"),
+            ("Net-1M", "Net-1B"),
+            ("Net-1B", "Net-1T"),
+            ("Net-2x3B", "Net-5B"),
+            ("Net-2x3B", "Net-8B"),
+            ("Net-2x3B", "Net-1B"),
+            ("Net-2x3B", "Net-2B"),
+        ):
+            with self.subTest(a=a, b=b):
+                self.assertTrue(graph.sibling_versions(a, b))
+
+    def test_a_version_has_no_trailing_zero_parts_but_keeps_its_own_zero(self):
+        for text, parts in (
+            ("0", (0,)),
+            ("0.0", (0,)),
+            ("3", (3,)),
+            ("3.0", (3,)),
+            ("3.0.0", (3,)),
+            ("1.2.0", (1, 2)),
+            ("1.0.5", (1, 0, 5)),
+            ("3.10", (3, 10)),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(graph.version_of(text), parts)
+
+    def test_a_name_is_never_its_own_sibling(self):
+        for a, b in self.SIBLINGS + self.NOT_SIBLINGS + self.SAME_THING:
+            for name in (a, b):
+                self.assertFalse(graph.sibling_versions(name, name), name)
+
+    def test_odd_names_do_not_raise(self):
+        # The names come from papers: no digits, only digits, other scripts, huge numbers, and very long text.
+        for name in (
+            "",
+            " ",
+            "x",
+            "8",
+            "0B",
+            "0x0B",
+            "1e5B",
+            "\u0663B model",
+            "模型 7B",
+            "9" * 400 + "B x",
+            "v" * 300,
+            "a-" * 5000,
+        ):
+            with self.subTest(name=name[:20]):
+                for other in ("Model 7B", name):
+                    graph.sibling_versions(name, other)
+                    graph.sibling_versions(other, name)
+
+
+class Apart(unittest.TestCase):
+    def test_conflicting_ids_tell_two_entities_of_any_type_but_a_paper_or_an_author_apart(self):
+        for kind in ("model", "tool", "dataset", "method", "concept", "organisation"):
+            with self.subTest(kind=kind):
+                a = entity(f"{kind}:a", "Ann Lee", ids={"s2": "1"})
+                b = entity(f"{kind}:b", "Ann Lea", ids={"s2": "2"})
+                self.assertEqual(graph.apart(a, b), {"ids"})
+                self.assertEqual(graph.apart(b, a), {"ids"})
+
+    def test_conflicting_ids_tell_nothing_about_two_authors(self):
+        # Semantic Scholar sometimes splits one person across two profiles.
+        a = entity("author:a", "Ann Lee", ids={"s2": "1"})
+        b = entity("author:b", "Ann Lea", ids={"s2": "2"})
+        self.assertEqual(graph.apart(a, b), set())
+        self.assertEqual(graph.apart(b, a), set())
+
+    def test_a_paper_and_another_type_are_compared_by_every_id_kind(self):
+        paper = entity("paper:a", "Ann Lee", ids={"s2": "1"})
+        paper["type"] = "paper"
+        tool = entity("tool:b", "Ann Lea", ids={"s2": "2"})
+        self.assertEqual(graph.apart(paper, tool), {"ids"})
+
+    def test_an_id_prefix_is_removed_only_at_the_start(self):
+        self.assertEqual(graph.id_key("S2:s2:1", "s2"), "s2:1")
+        self.assertEqual(graph.id_key("1s2:2", "s2"), "1s2:2")
+
+    def test_an_id_on_one_side_only_or_of_different_kinds_tells_nothing(self):
+        a = entity("author:a", "Ann Lee", ids={"s2": "1"})
+        for other in (entity("author:b", "Ann Lea"), entity("author:b", "Ann Lea", ids={"orcid": "9"})):
+            self.assertEqual(graph.apart(a, other), set())
+            self.assertEqual(graph.apart(other, a), set())
+
+    def test_a_link_to_a_page_of_a_repository_is_the_repository(self):
+        self.assertEqual(graph.id_key("https://github.com/org/repo/tree/main", "github"), "org/repo")
+        self.assertEqual(graph.id_key("org/repo/issues", "github"), "org/repo")
+        self.assertEqual(graph.id_key("https://huggingface.co/org/x/tree/main", "hf"), "org/x")
+        self.assertEqual(graph.id_key("gpt2", "hf"), "gpt2")
+
+    def test_a_link_into_a_folder_of_a_repository_keeps_the_folder(self):
+        base = "https://github.com/google-research/google-research"
+        scann = graph.id_key(f"{base}/tree/master/scann", "github")
+        bleurt = graph.id_key(f"{base}/tree/master/bleurt", "github")
+        self.assertEqual(
+            (scann, bleurt), ("google-research/google-research/scann", "google-research/google-research/bleurt")
+        )
+        self.assertNotEqual(scann, bleurt)
+        self.assertNotEqual(scann, graph.id_key(base, "github"))
+        self.assertEqual(graph.id_key(f"{base}/blob/main/bleurt/README.md", "github"), bleurt)
+        self.assertEqual(graph.id_key(f"{base}/blob/main/README.md", "github"), graph.id_key(base, "github"))
+        self.assertEqual(graph.id_key("https://github.com/org/repo/blob/main/README.md", "github"), "org/repo")
+        self.assertEqual(graph.id_key("https://huggingface.co/org/x/blob/main/README.md", "hf"), "org/x")
+        self.assertEqual(graph.id_key("https://github.com/org/repo/blob/main/Readme.rst", "github"), "org/repo")
+        self.assertEqual(graph.id_key(f"{base}/tree/dev/bleurt", "github"), bleurt)  # the ref is not part of the id
+        self.assertEqual(graph.id_key(f"{base}/tree/main/bleurt/", "github"), bleurt)
+        examples = graph.id_key("https://huggingface.co/huggingface/transformers/tree/main/examples/a", "hf")
+        self.assertEqual(examples, "huggingface/transformers/examples/a")
+
+    def test_two_files_of_one_folder_are_two_ids(self):
+        base = "https://github.com/org/timm/blob/main"
+        resnet = graph.id_key(f"{base}/models/resnet.py", "github")
+        vit = graph.id_key(f"{base}/models/vision_transformer.py", "github")
+        self.assertEqual((resnet, vit), ("org/timm/models/resnet.py", "org/timm/models/vision_transformer.py"))
+        self.assertNotEqual(graph.id_key(f"{base}/train.py", "github"), graph.id_key("org/timm", "github"))
+        self.assertEqual(graph.id_key("https://huggingface.co/org/x/blob/main/config.json", "hf"), "org/x/config.json")
+        self.assertEqual(graph.id_key(f"{base}/models/readme_old.py", "github"), "org/timm/models/readme_old.py")
+        self.assertEqual(graph.id_key(f"{base}/docs/readme/a.py", "github"), "org/timm/docs/readme/a.py")
+        self.assertEqual(graph.id_key(f"{base}/models/README", "github"), "org/timm/models")
+
+    def test_a_dataset_or_space_prefix_is_removed_with_or_without_a_link(self):
+        squad = graph.id_key("datasets/rajpurkar/squad", "hf")
+        self.assertEqual(squad, "rajpurkar/squad")
+        self.assertNotEqual(squad, graph.id_key("datasets/rajpurkar/squad_v2", "hf"))
+        self.assertEqual(graph.id_key("spaces/org/demo", "hf"), "org/demo")
+        self.assertEqual(graph.id_key("hf:datasets/rajpurkar/squad", "hf"), "rajpurkar/squad")
+
+    def test_two_things_in_one_repository_are_not_one_id(self):
+        base = "https://github.com/google-research/google-research/tree/master"
+        scann = entity("tool:scann", "ScaNN", ids={"github": f"{base}/scann"})
+        bleurt = entity("tool:bleurt", "BLEURT", ids={"github": f"{base}/bleurt"})
+        self.assertEqual(graph.match_reasons(scann, bleurt), [])
+        reasons, strong = graph.judged(scann, entity("tool:scann-2", "ScaNN", ids={"github": f"{base}/scann"}))
+        self.assertTrue(strong)
+        self.assertIn("same id (github)", reasons)
+
+    def test_a_link_to_the_readme_is_the_repository(self):
+        bare = entity("tool:gridwalk", "Gridwalk", ids={"github": "org/gridwalk"})
+        readme = entity(
+            "tool:gridwalk-lib", "Gridwalk Lib", ids={"github": "https://github.com/org/gridwalk/blob/main/README.md"}
+        )
+        self.assertEqual(graph.apart(bare, readme), set())
+        self.assertTrue(graph.judged(bare, readme)[1])
+
+    def test_a_query_or_fragment_is_cut_from_a_link_but_not_from_a_doi(self):
+        self.assertEqual(graph.id_key("https://arxiv.org/abs/2401.00001v2?context=cs", "arxiv"), "2401.00001")
+        self.assertEqual(graph.id_key("https://arxiv.org/abs/2401.00001#x", "arxiv"), "2401.00001")
+        self.assertEqual(
+            graph.id_key("10.1002/(sici)1097-4571(199806)49:8<693::aid-asi4>3.0.co;2-o#a", "doi"),
+            "10.1002/(sici)1097-4571(199806)49:8<693::aid-asi4>3.0.co;2-o#a",
+        )
+        self.assertEqual(graph.id_key("hep-th/9901001v1", "arxiv"), "hep-th/9901001")
+
+    def test_only_an_id_that_settles_a_pair_tells_two_entities_apart(self):
+        for kind in ("arxiv", "s2", "orcid", "ror", "github", "hf"):
+            a = entity("tool:a", "Quillkit", ids={kind: "one"})
+            b = entity("tool:b", "Quillkits", ids={kind: "two"})
+            self.assertEqual(graph.apart(a, b), {"ids"}, kind)
+        # A concept DOI and the DOI of one of its versions name one thing.
+        a = entity("tool:a", "Quillkit", ids={"doi": "10.5281/zenodo.1"})
+        b = entity("tool:b", "Quillkits", ids={"doi": "10.5281/zenodo.2"})
+        self.assertEqual(graph.apart(a, b), set())
+        self.assertEqual(graph.conflicting_ids(a, b), ["doi"])
+
+    def test_a_doi_that_differs_is_still_named_when_the_names_are_the_same(self):
+        a = entity("tool:a", "Quillkit", ids={"doi": "10.5281/zenodo.1"})
+        b = entity("tool:b", "Quillkit", ids={"doi": "10.5281/zenodo.2"})
+        reasons, strong = graph.judged(a, b)
+        self.assertIn("but a different doi id", reasons)
+        self.assertFalse(strong)
+
+    def test_a_version_written_without_its_dot_is_a_known_miss(self):
+        self.assertTrue(graph.sibling_versions("GPT-3.5", "GPT-35"))
+        self.assertTrue(graph.sibling_versions("Qwen2.5", "Qwen25"))
+
+    def test_an_id_written_another_way_is_not_a_conflict(self):
+        for kind, one, other in (
+            ("s2", "12345", "S2:12345"),
+            ("arxiv", "2401.00001", "arXiv:2401.00001v2"),
+            ("github", "Org/Repo", "https://github.com/org/repo/"),
+            ("github", "org/repo", "org/repo.git"),
+            ("hf", "Meta-Llama/Llama-3-8B", "meta-llama/llama-3-8b"),
+            ("doi", "10.1/X", "https://doi.org/10.1/x"),
+            ("orcid", "0000-0001", "https://orcid.org/0000-0001"),
+            ("hf", "rajpurkar/squad", "https://huggingface.co/datasets/rajpurkar/squad"),
+            ("hf", "org/demo", "huggingface.co/spaces/org/demo"),
+            ("github", "org/repo", "https://www.github.com/org/repo"),
+            ("github", "org/repo", "git@github.com:org/repo.git"),
+            ("github", "org/repo", "github.com/org/repo"),
+            ("doi", "10.1/x", "doi.org/10.1/x"),
+            ("doi", "10.1/x", "https://dx.doi.org/10.1/x"),
+            ("orcid", "0000-0001", "orcid.org/0000-0001"),
+            ("arxiv", "2401.12345", "https://arxiv.org/pdf/2401.12345v2"),
+            ("arxiv", "2401.12345", "https://www.arxiv.org/pdf/2401.12345v2.pdf"),
+            ("arxiv", "2401.12345", "arxiv.org/abs/2401.12345v3"),
+            ("arxiv", "2401.12345", "https://arxiv.org/html/2401.12345v2"),
+            ("arxiv", "2401.12345", "https://arxiv.org/abs/2401.12345v2?context=cs"),
+            ("arxiv", "2401.12345", "https://arxiv.org/abs/2401.12345#section"),
+            ("github", "org/repo", "https://github.com/org/repo/tree/main"),
+            ("github", "org/repo", "https://github.com/org/repo/blob/main"),
+            ("github", "org/repo", "https://github.com/org/repo#readme"),
+            ("github", "org/repo", "https://github.com/org/repo?tab=readme-ov-file"),
+            ("github", "org/repo", "https://github.com/org/repo.git/"),
+            ("hf", "org/x", "https://huggingface.co/org/x/tree/main"),
+            ("hf", "rajpurkar/squad", "https://huggingface.co/datasets/rajpurkar/squad/viewer/default/train"),
+            ("hf", "org/demo", "https://huggingface.co/spaces/org/demo?logs=build"),
+        ):
+            with self.subTest(kind=kind, one=one):
+                self.assertEqual(graph.id_key(one, kind), graph.id_key(other, kind))
+                a = entity("tool:a", "Quillkit", ids={kind: one})
+                b = entity("tool:b", "Quillkits", ids={kind: other})
+                self.assertEqual(graph.apart(a, b), set())
+
+    def test_papers_are_told_apart_by_arxiv_ids_only(self):
+        a = entity("paper:a", "Judging Query Planning", ids={"arxiv": "2411.00001", "doi": "10.1/a"})
+        different = entity("paper:b", "Judging Query Plannings", ids={"arxiv": "2306.00002", "doi": "10.1/b"})
+        self.assertEqual(graph.apart(a, different), {"ids"})
+        doi_only = (
+            entity("paper:c", "Judging Query Planning", ids={"doi": "10.1/a"}),
+            entity("paper:d", "Judging Query Plannings", ids={"doi": "10.1/b"}),
+        )
+        self.assertEqual(graph.apart(*doi_only), set())  # a preprint and its published version have one DOI each
+        self.assertEqual(
+            graph.apart(a, entity("paper:e", "Judging Query Plannings", ids={"arxiv": "2411.00001v2"})), set()
+        )
+
+    def test_sizes_and_versions_tell_apart_only_the_types_that_have_them(self):
+        for kind, expected in (
+            ("model", {"versions"}),
+            ("dataset", {"versions"}),
+            ("tool", {"versions"}),
+            ("method", {"versions"}),
+            ("author", set()),
+            ("paper", set()),
+            ("concept", set()),
+            ("organisation", set()),
+        ):
+            with self.subTest(kind=kind):
+                a, b = entity(f"{kind}:a", "Lab Model 7B"), entity(f"{kind}:b", "Lab Model 13B")
+                self.assertEqual(graph.apart(a, b), expected)
+
+    def test_both_ways_at_once(self):
+        a = entity("model:a", "Llama 3 8B", ids={"hf": "m/a"})
+        b = entity("model:b", "Llama 3 70B", ids={"hf": "m/b"})
+        self.assertEqual(graph.apart(a, b), {"ids", "versions"})
+
+
+class JudgedApart(unittest.TestCase):
+    def test_a_similar_name_alone_is_not_held_when_the_data_tells_the_two_apart(self):
+        self.assertEqual(
+            graph.judged(entity("model:a", "Llama-3.2-1B"), entity("model:b", "Llama-3.2-8B")), ([], False)
+        )
+        grid = entity("tool:a", "Gridwalk", ids={"github": "org/gridwalk"})
+        self.assertEqual(
+            graph.judged(grid, entity("tool:b", "Gridwalker", ids={"github": "org/gridwalker"})), ([], False)
+        )
+        wei = entity("author:a", "Wei Zhang", ids={"s2": "1"})
+        held = graph.judged(wei, entity("author:b", "Wei Zheng", ids={"s2": "2"}))
+        self.assertEqual(held[0][0].split(" (")[0], "similar name")
+
+    def test_what_stays_held_or_refused(self):
+        one = entity("author:a", "Wei Zhang", ids={"s2": "1"})
+        cases = {
+            "same name, ids conflict": (
+                one,
+                entity("author:b", "Wei Zhang", ids={"s2": "2"}),
+                False,
+                "but a different s2 id",
+            ),
+            "alias, ids conflict": (
+                entity("author:a", "Wei Zhang", aliases=["W. Zhang"], ids={"s2": "1"}),
+                entity("author:b", "W. Zhang", ids={"s2": "2"}),
+                False,
+                "same name as an alias",
+            ),
+            "shared id, another conflicts": (
+                entity("tool:a", "Gridwalk", ids={"hf": "g/w", "github": "g/old"}),
+                entity("tool:b", "Grid Walk", ids={"hf": "g/w", "github": "g/new"}),
+                True,
+                "same id (hf)",
+            ),
+            "similar name, one id missing": (one, entity("author:b", "Wei Zheng"), False, "similar name"),
+            "similar name, a letter differs": (
+                entity("model:a", "GPT-4"),
+                entity("model:b", "GPT-4o"),
+                False,
+                "similar name",
+            ),
+            "same spelling of a size": (
+                entity("model:a", "Llama 8B"),
+                entity("model:b", "Llama 8.0B"),
+                False,
+                "similar name",
+            ),
+        }
+        for label, (a, b, strong, text) in cases.items():
+            with self.subTest(label):
+                reasons, found_strong = graph.judged(a, b)
+                self.assertEqual(found_strong, strong)
+                self.assertTrue(any(text in reason for reason in reasons), reasons)
+
+    def test_a_pair_is_judged_alike_whichever_is_new(self):
+        pool = [
+            entity("model:a", "Llama-3.2-1B", ids={"hf": "m/1"}),
+            entity("model:b", "Llama-3.2-8B", ids={"hf": "m/8"}),
+            entity("model:c", "Llama-3.2-1B-Instruct", ids={"hf": "m/1i"}),
+            entity("model:d", "Llama 3.2 1B"),
+            entity("model:e", "Llama 3.2 1.0B"),
+            entity("model:f", "GPT-4"),
+            entity("model:g", "GPT-4o"),
+            entity("model:h", "GPT 5"),
+        ]
+        for first in pool:
+            for second in pool:
+                if first is not second:
+                    with self.subTest(first=first["name"], second=second["name"]):
+                        a, b = graph.judged(first, second), graph.judged(second, first)
+                        self.assertEqual((sorted(a[0]), a[1]), (sorted(b[0]), b[1]))
+
+    def test_adding_siblings_one_after_another_never_asks(self):
+        graph_entities: list = []
+        for name in ("LLaMA-3 1B", "LLaMA-3 3B", "LLaMA-3 8B", "LLaMA-3 70B"):
+            new = entity("model:" + graph.slugify(name), name)
+            self.assertEqual(graph.candidates(graph_entities, new), [], name)
+            graph_entities.append(new)
+
+
 class Matching(unittest.TestCase):
     def test_name_key_removes_only_separators(self):
         # Whitespace, dashes, and connectors go; symbols and accents stay, so only a true respelling is refused.
@@ -461,16 +897,12 @@ class Matching(unittest.TestCase):
         judging = entity("paper:x", "Judging Query Planning", ids={"arxiv": "2306.00002"})
         self.assertEqual(graph.judged(survey, judging), ([], False))
         self.assertEqual(graph.dupes([survey, judging]), [])
-        # Still held: one arXiv id is missing, only the DOIs differ, or not papers.
+        # Still held: one arXiv id is missing, or only the DOIs differ (a preprint and its published version).
         held = (
             (survey, entity("paper:y", "Judging Query Planning")),
             (
                 entity("paper:a", "Judging Query Planning", ids={"doi": "10.1/a"}),
                 entity("paper:b", "Judging Query Plannings", ids={"doi": "10.1/b"}),
-            ),
-            (
-                entity("tool:a", "Judge Kit", ids={"arxiv": "2411.00001"}),
-                entity("tool:b", "Judge Kits", ids={"arxiv": "2306.00002"}),
             ),
         )
         for a, b in held:
@@ -558,13 +990,13 @@ class Matching(unittest.TestCase):
 
     def test_candidates_skip_other_types_and_distinct(self):
         existing = [
-            entity("dataset:a", "Bench 1"),
-            entity("tool:b", "Bench 2"),
-            entity("dataset:c", "Bench 3", distinct_from=["dataset:new"]),
+            entity("dataset:a", "Planbench"),
+            entity("tool:b", "Planbenches"),
+            entity("dataset:c", "Planbenchs", distinct_from=["dataset:new"]),
         ]
-        found = graph.candidates(existing, entity("dataset:new", "Bench 5"))
+        found = graph.candidates(existing, entity("dataset:new", "Planbenchx"))
         self.assertEqual([(e["id"], strong) for e, _, strong in found], [("dataset:a", False)])
-        self.assertTrue(graph.candidates(existing, entity("dataset:x", "bench-1"))[0][2])
+        self.assertTrue(graph.candidates(existing, entity("dataset:x", "plan-bench"))[0][2])
 
     def test_dupes_and_islands(self):
         entities = [
@@ -2117,6 +2549,135 @@ class FirstLink(CommandLineBase):
         self.assertIn("model:model-m", self.entities())
         self.assertIn(relation("paper:a", "proposes", "model:model-m", source="ARXIV:2401.00001, §2"), self.relations())
 
+    def test_every_link_is_saved_with_the_entity_in_one_command(self):
+        code, out, _ = self.add(
+            "--link-from", "paper:a", "proposes", "--link-to", "uses", "tool:b",
+            "--link-to", "evaluates-on", "dataset:c", "--source", "ARXIV:2401.00001, §2",
+            "--source", "ARXIV:2401.00001, §3", "--source", "ARXIV:2401.00001, §4",
+            "--status", "verified", "--status", "verified", "--status", "verified",
+        )  # fmt: skip
+        self.assertEqual(
+            (code, out.strip()),
+            (
+                0,
+                "added model:model-m and linked paper:a proposes model:model-m; model:model-m uses tool:b;"
+                " model:model-m evaluates-on dataset:c",
+            ),
+        )
+        saved = [r for r in self.relations() if "model:model-m" in (r["from"], r["to"])]
+        self.assertEqual(
+            saved,
+            [
+                relation("paper:a", "proposes", "model:model-m", source="ARXIV:2401.00001, §2"),
+                relation("model:model-m", "uses", "tool:b", source="ARXIV:2401.00001, §3"),
+                relation("model:model-m", "evaluates-on", "dataset:c", source="ARXIV:2401.00001, §4"),
+            ],
+        )
+
+    def test_one_source_and_status_for_each_link_apply_in_the_order_given(self):
+        code, _, _ = self.add(
+            "--link-to", "uses", "tool:b", "--link-from", "paper:a", "proposes",
+            "--source", "ARXIV:2401.00001, §2", "--source", "ARXIV:2401.00002, §3",
+            "--status", "verified", "--status", "reported",
+        )  # fmt: skip
+        self.assertEqual(code, 0)
+        saved = [r for r in self.relations() if "model:model-m" in (r["from"], r["to"])]
+        self.assertEqual(
+            saved,
+            [
+                relation("model:model-m", "uses", "tool:b", source="ARXIV:2401.00001, §2", status="verified"),
+                relation("paper:a", "proposes", "model:model-m", source="ARXIV:2401.00002, §3", status="reported"),
+            ],
+        )
+
+    def test_one_value_never_stands_for_several_links(self):
+        before = (self.entities(), self.relations())
+        links = (
+            "--link-from",
+            "paper:a",
+            "proposes",
+            "--link-to",
+            "uses",
+            "tool:b",
+            "--link-to",
+            "evaluates-on",
+            "dataset:c",
+        )
+        cases = {
+            "give --source once for each of the 3 links, in order; it was given 2 times": (
+                "--source", "ARXIV:2401.00001, §2", "--source", "ARXIV:2401.00002, §3",
+                "--status", "inferred", "--status", "inferred", "--status", "inferred",
+            ),
+            "give --status once for each of the 3 links, in order; it was given 1 times": (
+                "--source", "x", "--source", "y", "--source", "z", "--status", "verified",
+            ),
+            "give --status once for each of the 3 links, in order; it was given 4 times": (
+                "--source", "x", "--source", "y", "--source", "z",
+                "--status", "inferred", "--status", "inferred", "--status", "inferred", "--status", "inferred",
+            ),
+        }  # fmt: skip
+        for message, argv in cases.items():
+            code, _, err = self.add(*links, *argv)
+            self.assertEqual(code, 1, message)
+            self.assertIn(message, err)
+        self.assertEqual((self.entities(), self.relations()), before)
+
+    def test_a_wrong_second_link_saves_neither_the_entity_nor_the_first_link(self):
+        before = (self.entities(), self.relations())
+        code, _, err = self.add(
+            "--link-from", "paper:a", "proposes", "--link-from", "paper:a", "cites",
+            "--source", "Paper A", "--source", "Paper A", "--status", "inferred", "--status", "inferred",
+        )  # fmt: skip
+        self.assertEqual(code, 1)
+        self.assertIn("can't link paper:a cites model:model-m", err)
+        self.assertEqual((self.entities(), self.relations()), before)
+
+    def test_a_possible_duplicate_saves_none_of_the_links(self):
+        before = (self.entities(), self.relations())
+        code, _, err = self.run_main(
+            "add", "--type", "dataset", "--name", "Dataset C2", "--link-from", "paper:a", "evaluates-on",
+            "--link-from", "tool:b", "evaluates-on", "--source", "Paper A", "--source", "Paper A",
+            "--status", "inferred", "--status", "inferred",
+        )  # fmt: skip
+        self.assertEqual(code, 3)
+        self.assertIn("possible duplicates", err)
+        self.assertEqual((self.entities(), self.relations()), before)
+
+    def test_a_link_given_twice_is_refused_whatever_its_status_so_none_is_dropped_silently(self):
+        before = (self.entities(), self.relations())
+        code, _, err = self.add(
+            "--link-from", "paper:a", "proposes", "--link-from", "paper:a", "proposes",
+            "--source", "ARXIV:2401.00001, §3", "--source", "ARXIV:2401.00001, §4",
+            "--status", "reported", "--status", "verified",
+        )  # fmt: skip
+        self.assertEqual(code, 1)
+        self.assertIn("paper:a proposes model:model-m is given twice; give it once", err)
+        self.assertEqual((self.entities(), self.relations()), before)
+        code, _, _ = self.add(
+            "--link-from", "paper:a", "proposes", "--link-to", "uses", "tool:b",
+            "--link-to", "uses", "tool:b", "--source", "x", "--source", "y", "--source", "z",
+            "--status", "inferred", "--status", "inferred", "--status", "inferred",
+        )  # fmt: skip
+        self.assertEqual(code, 1)
+
+    def test_no_authors_is_refused_when_any_link_is_an_author(self):
+        self.write([*ENTITIES, entity("author:z", "Zed Z")], RELATIONS)
+        code, _, err = self.run_main(
+            "add", "--type", "paper", "--name", "Paper V", "--no-authors", "anonymous",
+            "--link-to", "cites", "paper:a", "--link-to", "authored-by", "author:z",
+            "--source", "Semantic Scholar", "--source", "Semantic Scholar",
+            "--status", "verified", "--status", "verified",
+        )  # fmt: skip
+        self.assertEqual(code, 1)
+        self.assertIn("a paper added with its author needs no --no-authors", err)
+
+    def test_a_link_to_with_no_source_is_refused(self):
+        code, _, err = self.add(
+            "--link-to", "uses", "tool:b", "--link-from", "paper:a", "proposes", "--status", "inferred"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("every link needs --source and --status", err)
+
     def test_link_to_starts_the_link_at_the_new_entity(self):
         code, out, _ = self.add("--link-to", "uses", "Tool B", "--source", "Paper A", "--status", "inferred")
         self.assertEqual((code, out.strip()), (0, "added model:model-m and linked model:model-m uses tool:b"))
@@ -2176,18 +2737,6 @@ class FirstLink(CommandLineBase):
     def test_a_refused_first_link_saves_neither_the_entity_nor_the_link(self):
         before = (self.entities(), self.relations())
         cases = {
-            "not both": (
-                "--link-to",
-                "uses",
-                "tool:b",
-                "--link-from",
-                "paper:a",
-                "proposes",
-                "--source",
-                "x",
-                "--status",
-                "inferred",
-            ),
             "unknown relation 'likes'": ("--link-to", "likes", "tool:b", "--source", "x", "--status", "inferred"),
             "can't link paper:a cites model:model-m": (
                 "--link-from",
@@ -2198,8 +2747,8 @@ class FirstLink(CommandLineBase):
                 "--status",
                 "inferred",
             ),
-            "needs --source and --status": ("--link-from", "paper:a", "proposes", "--status", "inferred"),
-            "needs --source and --status ": ("--link-from", "paper:a", "proposes", "--source", "x"),
+            "every link needs --source and --status": ("--link-from", "paper:a", "proposes", "--status", "inferred"),
+            "every link needs --source and --status ": ("--link-from", "paper:a", "proposes", "--source", "x"),
             "must name the document": (
                 "--link-from",
                 "paper:a",
@@ -2673,6 +3222,134 @@ class DebugEvents(CommandLineBase):
         self.assertEqual(self.events(), [])
 
 
+class ListEntities(CommandLineBase):
+    def setUp(self):
+        super().setUp()
+        self.write(
+            [
+                entity("paper:a", "Paper A"),
+                entity("paper:b", "Paper B"),
+                entity("dataset:x", "X-Bench", aliases=["XB", "ARXIV:2401.00009"]),
+                entity("dataset:y", "alpha set"),
+                entity("dataset:z", "Zeta Set"),
+                entity("dataset:w", "Aardvark Set"),
+                entity("model:m", "M-7B"),
+                entity("tool:t", "Zip Tool"),
+                entity("insight:i", "Check the split"),
+            ],
+            [
+                relation("paper:a", "evaluates-on", "dataset:x"),
+                relation("paper:a", "related-to", "dataset:x"),
+                relation("paper:b", "evaluates-on", "dataset:x"),
+                relation("paper:a", "evaluates-on", "dataset:y"),
+                relation("paper:b", "evaluates-on", "dataset:z"),
+                relation("paper:a", "proposes", "model:m"),
+                relation("insight:i", "derived-from", "paper:a"),
+                relation("paper:a", "cites", "paper:b"),
+                relation("paper:a", "uses", "tool:t"),
+                relation("tool:t", "evaluates-on", "dataset:y"),
+            ],
+        )
+
+    def test_without_a_flag_it_counts_each_type_so_a_large_graph_does_not_flood(self):
+        code, out, _ = self.run_main("list")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            out.splitlines(),
+            [
+                "9 entities; list --type TYPE shows the ones of a type",
+                "  dataset: 4",
+                "  insight: 1",
+                "  model: 1",
+                "  paper: 2",
+                "  tool: 1",
+            ],
+        )
+
+    def test_a_type_lists_its_entities_most_linked_to_papers_first_then_by_name(self):
+        code, out, _ = self.run_main("list", "--type", "dataset")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            out.splitlines(),
+            [
+                "dataset:x  X-Bench  (also XB)  [2 papers]",
+                "dataset:y  alpha set  [1 paper]",
+                "dataset:z  Zeta Set  [1 paper]",
+                "dataset:w  Aardvark Set  [0 papers]",
+            ],
+        )
+
+    def test_a_paper_lists_what_is_linked_to_it_in_either_direction_but_not_the_papers_it_cites(self):
+        code, out, _ = self.run_main("list", "--paper", "Paper A")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            out.splitlines(),
+            [
+                "dataset:x  X-Bench  (also XB)  [2 papers]",
+                "dataset:y  alpha set  [1 paper]",
+                "insight:i  Check the split  [1 paper]",
+                "model:m  M-7B  [1 paper]",
+                "tool:t  Zip Tool  [1 paper]",
+            ],
+        )
+
+    def test_a_paper_and_a_type_together_show_that_type_even_if_it_is_paper(self):
+        self.assertEqual(
+            self.run_main("list", "--paper", "paper:a", "--type", "model")[1], "model:m  M-7B  [1 paper]\n"
+        )
+        code, out, _ = self.run_main("list", "--paper", "paper:a", "--type", "paper")
+        self.assertEqual((code, out), (0, "paper:b  Paper B  [1 paper]\n"))
+
+    def test_a_paper_with_nothing_of_that_type_says_so(self):
+        code, out, _ = self.run_main("list", "--paper", "paper:b", "--type", "model")
+        self.assertEqual((code, out), (0, "no entities match\n"))
+
+    def test_a_long_list_is_cut_after_the_most_linked_and_all_lists_every_line(self):
+        many = [entity(f"author:{n:02d}", f"Author {n:02d}") for n in range(8)]
+        paper = entity("paper:a", "Paper A")
+        self.write([paper, *many], [relation("paper:a", "authored-by", item["id"]) for item in many[1:]])
+        with mock.patch.object(graph, "LIST_SHOWN", 3):
+            code, out, _ = self.run_main("list", "--type", "author")
+            self.assertEqual(code, 0)
+            lines = out.splitlines()
+            self.assertEqual(
+                lines[:3], [f"author:0{n}  Author 0{n}  [{'1 paper' if n else '0 papers'}]" for n in (1, 2, 3)]
+            )
+            self.assertEqual(
+                lines[3:],
+                ["... and 5 more; add --paper or search to narrow, or --all to list every one"],
+            )
+            code, out, _ = self.run_main("list", "--type", "author", "--all")
+            self.assertEqual((code, len(out.splitlines())), (0, 8))
+
+    def test_a_list_of_exactly_the_limit_is_not_cut(self):
+        many = [entity(f"author:{n:02d}", f"Author {n:02d}") for n in range(3)]
+        self.write(many, [])
+        with mock.patch.object(graph, "LIST_SHOWN", 3):
+            code, out, _ = self.run_main("list", "--type", "author")
+        self.assertEqual((code, len(out.splitlines()), "more" in out), (0, 3, False))
+
+    def test_the_paper_must_be_a_paper(self):
+        code, _, err = self.run_main("list", "--paper", "dataset:x")
+        self.assertEqual(code, 1)
+        self.assertIn("dataset:x is not a paper: --paper takes a paper", err)
+        code, _, err = self.run_main("list", "--paper", "tool:t")
+        self.assertEqual((code, err), (1, "error: tool:t is not a paper: --paper takes a paper\n"))
+
+    def test_a_type_that_does_not_exist_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.run_main("list", "--type", "gadget")
+
+    def test_papers_are_counted_once_each_whichever_way_they_link(self):
+        entities = graph.read_jsonl(self.folder / "entities.jsonl")
+        relations = graph.read_jsonl(self.folder / "relations.jsonl")
+        self.assertEqual(
+            graph.paper_counts(entities, relations),
+            {"dataset:x": 2, "dataset:y": 1, "dataset:z": 1, "model:m": 1, "insight:i": 1, "paper:a": 1, "paper:b": 1}
+            | {"tool:t": 1},
+        )
+
+
 class Flags(unittest.TestCase):
     def test_no_parser_accepts_a_shortened_flag(self):
         # A shortened flag would be guessed, and argparse's message for an ambiguous one repeats its value.
@@ -2682,7 +3359,7 @@ class Flags(unittest.TestCase):
             for action in parser._actions:
                 if isinstance(action, argparse._SubParsersAction):
                     parsers.extend(action.choices.values())
-        self.assertEqual(len(parsers), 17)
+        self.assertEqual(len(parsers), 18)
 
 
 if __name__ == "__main__":

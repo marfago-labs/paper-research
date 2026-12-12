@@ -372,3 +372,24 @@ test("buildRecap handles an empty research folder and a broken graph", () => {
   assert.ok(!html.includes("Needs graph extraction"));
   assert.ok(!html.includes("Status out of date"));
 });
+
+test("the page says when things were added but no fact was logged for two days or more, and not before", () => {
+  const note = (lastFact) => lib.buildRecap({ ...EMPTY, papers: [], lastFact }).html;
+  const gap = (days) => ({ date: "2026-01-01", activity: "2026-01-04", days });
+  assert.match(
+    note(gap(3)),
+    /added up to 2026-01-04, but the last fact in user-facts\.md is from 2026-01-01, 3 days earlier/,
+  );
+  assert.match(note(gap(2)), /2 days earlier/);
+  assert.ok(!note(gap(1)).includes("last fact"));
+  assert.ok(!note(gap(0)).includes("last fact"));
+  assert.ok(!note(null).includes("last fact"));
+  assert.ok(!note(undefined).includes("last fact"));
+});
+
+test("the dates in the quiet note are escaped", () => {
+  const lastFact = { date: "<b>x</b>", activity: "<i>y</i>", days: 5 };
+  const html = lib.buildRecap({ ...EMPTY, papers: [], lastFact }).html;
+  assert.ok(!html.includes("<b>x</b>") && !html.includes("<i>y</i>"));
+  assert.ok(html.includes("&lt;b&gt;x&lt;/b&gt;") && html.includes("&lt;i&gt;y&lt;/i&gt;"));
+});

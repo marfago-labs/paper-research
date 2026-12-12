@@ -151,6 +151,29 @@ class Skills(unittest.TestCase):
         for skill in listing:
             self.assertIn(rule, read(SKILLS / skill / "SKILL.md"), skill)
 
+    def test_the_graph_skill_answers_questions_about_the_reading_from_the_graph_first(self):
+        text = read(SKILLS / "graph" / "SKILL.md")
+        self.assertIn("from the graph before the web or memory, with `list`, `search` and `neighbours`", text)
+        self.assertIn("`list [--type <type>] [--paper <paper>] [--all]`", text)
+
+    def test_the_skills_that_add_entities_say_a_link_can_be_repeated_with_its_own_source_and_status(self):
+        for skill in ("graph", "read"):
+            text = read(SKILLS / skill / "SKILL.md")
+            self.assertIn("`--link-to` or `--link-from`", text, skill)
+            self.assertIn("in the order the links are given", text, skill)
+            self.assertNotIn("applies to all of them", text, skill)
+
+
+class UserFactsWording(unittest.TestCase):
+    def test_a_preference_or_way_of_working_is_logged_whatever_the_topic(self):
+        # Only questions about the plugin itself may be skipped. A preference stated in a session on any other
+        # topic, debugging or testing the plugin included, must still be logged.
+        rule = next(line for line in RULES.splitlines() if line.startswith("- **Stated or observed fact:**"))
+        self.assertIn("always logged, whatever the topic", rule)
+        self.assertNotIn("not workspace setup questions", rule)
+        template = read(SKILLS / "init" / "templates" / "research" / "user-facts.md")
+        self.assertIn("A preference or way of working is logged whatever the topic.", template)
+
 
 class Manifests(unittest.TestCase):
     def test_the_manifests_are_valid_and_agree_on_the_plugin_name(self):
@@ -276,7 +299,7 @@ class ReadSkillExtraction(unittest.TestCase):
     def test_the_comparison_comes_before_the_final_check_and_the_report(self):
         text = read(SKILLS / "read" / "SKILL.md")
         steps = re.findall(r"^\d+\. \*\*([^:*]+):", text.split("## Extract into the graph")[1], re.M)
-        self.assertEqual(steps[-3:], ["Compare with the paper", "Check", "Report in two or three lines"])
+        self.assertEqual(steps[-3:], ["Compare with the paper", "Check", "Report"])
 
     def test_the_comparison_names_what_to_compare_and_keeps_each_model_version_apart(self):
         text = read(SKILLS / "read" / "SKILL.md")
@@ -295,8 +318,20 @@ class ReadSkillExtraction(unittest.TestCase):
 
     def test_the_report_says_what_the_comparison_added(self):
         text = read(SKILLS / "read" / "SKILL.md")
-        (step,) = [s for s in text.splitlines() if s.startswith("8. **Report in two or three lines:**")]
+        (step,) = [s for s in text.splitlines() if s.startswith("8. **Report:**")]
         self.assertIn("what the comparison added", step)
+
+    def test_the_report_names_the_new_entities_by_type_and_cuts_a_long_group(self):
+        text = read(SKILLS / "read" / "SKILL.md")
+        (step,) = [s for s in text.splitlines() if s.startswith("8. **Report:**")]
+        for words in (
+            "first name the new entities other than authors, grouped by type, one line per type",
+            "the authors as a count, such as `authors: 22 new`",
+            "more than 8 short with `... and 12 more`",
+            "`graph.py list --paper <paper> --type <type>` shows a group in full",
+        ):
+            self.assertIn(words, step)
+        self.assertNotIn("how many entities were added", step)
 
 
 class ArxivSkillSearchExamples(unittest.TestCase):

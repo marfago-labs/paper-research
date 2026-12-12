@@ -82,6 +82,9 @@ The relation can't join those two types of entity, such as a concept `authored-b
 **`graph`: `a new <type> needs its first link`.**
 Every entity but a paper is added with a link to where it came from, in the same `add` command: `--link-from` or `--link-to`, with `--source` and `--status`. Nothing was written.
 
+**`graph`: `give --source once for each of the N links`, or `... is given twice`.**
+Every link of an `add` takes its own `--source` and `--status`, in the order the links are given, and a link is given once. Nothing was written.
+
 **`validate`: `found ... with no links` or `found ... with no authors`.**
 Not an error in the graph, which still loads, though `validate` exits with 1 until they are fixed. An entity other than a paper should be linked to the paper it came from, or removed if it was added by mistake. A paper should have its authors, or a reason it has none, given with `update --no-authors`. Claude fixes these after each extraction.
 

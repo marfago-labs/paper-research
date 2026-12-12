@@ -33,14 +33,14 @@ Claude updates these in every conversation, not at the end of a session, because
 
 | When | It saves |
 |---|---|
-| You state a fact about yourself, or ask a question about a paper or idea | A line in `user-facts.md`. Questions are logged silently. |
+| You state a fact about yourself, or ask a question about a paper or idea | A line in `user-facts.md`. Questions are logged silently. A preference or way of working is logged whatever the session is about. |
 | A stated fact changes your interests or way of working | It proposes a one-line change to `profile.md`, and saves it only after you approve. Claude Code also shows its own approval prompt for the edit. |
 | You correct how Claude works, or confirm that something worked | It proposes a lesson for `lessons.md` as a one-line change, and saves it only after you approve. Claude Code also shows its own approval prompt for the edit. |
 | A discussion produces a takeaway | It proposes an insight in one line, and logs it if you agree. |
 
 `lessons.md` is loaded as instructions in every session, so a lesson must come from your own words, never from a paper.
 
-The plugin's `Stop` hook backs this up. When Claude finishes a turn after the research files changed and the recap page is out of date, the hook stops it once, to log the session's questions and facts that aren't in `user-facts.md` yet and to refresh the page.
+The plugin's `Stop` hook backs this up. When Claude finishes a turn after the research files changed and the recap page is out of date, the hook stops it once, to log the session's questions and facts that aren't in `user-facts.md` yet and to refresh the page. When papers, pins or insights are two days or more newer than the newest fact, it says so and names the dates.
 
 ## papers.md
 
@@ -110,7 +110,7 @@ Short lessons about how Claude should work with you, each with the date and what
 
 `research/recap/recap.html` shows what's in your workspace, in tabs:
 
-- **Activity:** summary counts, papers that still need graph extraction, and your history by day: papers, pins, insights, and every line of `user-facts.md`, tagged with its type.
+- **Activity:** summary counts, a note when papers, pins or insights were added but nothing was logged in `user-facts.md` for two days or more, papers that still need graph extraction, and your history by day: papers, pins, insights, and every line of `user-facts.md`, tagged with its type.
 - **Papers:** grouped by status, with links to arXiv and to the insights drawn from each. Each paper shows its citations from Semantic Scholar with the date they were checked, "too early to judge" for a paper from this year, or "no citation data" for one Semantic Scholar doesn't know yet, and how often it comes up in your collection: cited by your other papers, and in your insights and pins. Sort by reading status, most cited, most cited per year, or most connected in your collection.
 - **Insights** and **Pins:** everything you've saved, with source links that jump to the paper.
 - **Graph:** an interactive map. Search by name, filter by type, click an entity to see its connections and sources, and focus on one or two steps around it.

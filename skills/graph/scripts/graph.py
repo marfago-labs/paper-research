@@ -24,6 +24,7 @@ import tempfile
 import time
 import unicodedata
 from collections import Counter, defaultdict, deque
+from fractions import Fraction
 from pathlib import Path
 
 # The debug skill's helper records events while debugging is on.
@@ -88,6 +89,7 @@ LOCK_WAIT = 15  # seconds; pragma: no mutate (a tuning value: tests use the name
 # anonymous submission, so validate doesn't ask for its authors.
 DETAILS = ("url", "note", "no_authors")
 REASON_SHOWN = 200  # pragma: no mutate (a display length: tests use the name)
+LIST_SHOWN = 50  # pragma: no mutate (lines of list before the cut: tests use the name)
 FIELD_TYPES = {
     "id": str,
     "type": str,
@@ -231,11 +233,49 @@ def labels(entity):
     return [entity["name"], *(a for a in entity.get("aliases", []) if not ID_ALIAS.fullmatch(a.strip()))]
 
 
+# How an id is written in another way: a prefix or a web address that is not part of the id.
+ID_WRAPPERS = {
+    "s2": re.compile(r"^s2:"),
+    "arxiv": re.compile(r"^(?:arxiv:|(?:https?://)?(?:www\.)?arxiv\.org/(?:abs|pdf|html)/)"),
+    "doi": re.compile(r"^(?:doi:|(?:https?://)?(?:dx\.)?doi\.org/)"),
+    "github": re.compile(r"^(?:github:|(?:https?://)?(?:www\.)?github\.com/|git@github\.com:)"),
+    "hf": re.compile(r"^(?:hf:|(?:https?://)?(?:www\.)?huggingface\.co/)?(?:datasets/|spaces/)?"),
+    "orcid": re.compile(r"^(?:orcid:|(?:https?://)?(?:www\.)?orcid\.org/)"),
+}
+
+
+README_PAGE = re.compile(r"(?:^|/)readme(?:\.[^/]*)?$")  # the page GitHub shows for a folder
+
+
+def repo_key(path):
+    """'owner/name' of a repository, written with or without a link to one of its pages. A link into a folder of it,
+    '.../tree/<ref>/<folder>', keeps the folder ('owner/name/<folder>', the ref dropped), and so does a link to a
+    file, '.../blob/<ref>/<folder>/<file>', but for a README, the page GitHub shows for the folder: papers cite one
+    repository for many things, such as the models of a monorepo, and two files of a folder are two things. Known
+    limit: a ref with a slash ('release/v1') is read as a folder, the same on both sides of a pair."""
+    parts = path.split("/")
+    rest = [part for part in parts[4:] if part]
+    page = README_PAGE.sub("", "/".join(rest)).split("/")
+    inside = {"tree": rest, "blob": [part for part in page if part]}.get("".join(parts[2:3]), [])
+    return "/".join([*parts[:2], *inside]).removesuffix(".git")
+
+
 def id_key(value, kind=""):
-    """How external id values compare: without surrounding spaces or case, and an arXiv id without its version, as
-    2401.12345v2 and 2401.12345 are one work. Every comparison of ids uses it."""
+    """How external id values compare: without surrounding spaces, case, a prefix such as 'S2:' or a
+    web address ('Org/Repo/' written as a GitHub link is 'org/repo', and so is a link to one of its pages, but not a
+    link to a folder of it), and an arXiv id without its version, as
+    2401.12345v2 and 2401.12345 are one work. Every comparison of ids uses it, so a different way of writing an id
+    is never a conflict."""
+    kind = kind.lower()
     key = str(value).strip().casefold()
-    return ARXIV_VERSION.sub("", key) if kind == "arxiv" else key
+    wrapper = ID_WRAPPERS.get(kind)
+    if wrapper:
+        key = wrapper.sub("", key)
+    if kind in ("github", "hf", "arxiv"):
+        key = re.split(r"[?#]", key)[0]  # a link's query or fragment ('?tab=readme', '#readme') is not part of the id
+    if kind in ("github", "hf"):
+        key = repo_key(key)
+    return ARXIV_VERSION.sub("", key.removesuffix(".pdf")) if kind == "arxiv" else key
 
 
 def external_keys(entity):
@@ -297,16 +337,102 @@ def different_papers(a, b):
     return is_paper(a) and is_paper(b) and bool(ids_a) and bool(ids_b) and not ids_a & ids_b
 
 
+# A size ("125M", "1.5B", "8 B", "8x7B"), a version ("v2", "v1.5") or a bare number ("3", "3.5", the 3 of "Qwen3") in
+# a name, with a letter or a digit on neither side. A number before "shot" is a setting, not a version.
+SIZE_OR_VERSION = re.compile(
+    r"(?<![A-Za-z0-9.])(?P<times>\d+)x(?P<each>\d+(?:\.\d+)?)\s?(?P<unit0>[kmbt])(?![A-Za-z0-9])"
+    r"|(?<![A-Za-z0-9.])(?P<size>\d+(?:\.\d+)?)\s?(?P<unit>[kmbt])(?![A-Za-z0-9])(?![\s-]?shot)"
+    r"|(?<![A-Za-z0-9.])v(?P<v>\d+(?:\.\d+)*)(?![A-Za-z0-9])(?!\.\d)"
+    r"|(?<![0-9.])(?P<bare>\d+(?:\.\d+)*)(?![A-Za-z0-9])(?!\.\d)(?![\s-]?shot)",
+    re.IGNORECASE,
+)
+SIZE_UNITS = {"k": 10**3, "m": 10**6, "b": 10**9, "t": 10**12}
+# The entity types whose versions and sizes are each a thing of their own: "each version is its own entity".
+VERSIONED = {"model", "dataset", "tool", "method"}
+# The kinds of id that settle a pair: two entities with different ids of one of them are two things. A DOI does
+# not, since one thing can have several (a Zenodo concept DOI and the DOI of one of its versions, a preprint and its
+# published version).
+SETTLING_IDS = {"arxiv", "s2", "orcid", "ror", "github", "hf"}
+# The types whose one thing can sit under two ids of one kind: Semantic Scholar splits a person across profiles. Their
+# conflicting ids tell nothing until the rate of split profiles in real graphs is known.
+SPLIT_IDS = {"author"}
+
+
+# A year written in full: its last two digits are how it is written short (2014 and '14, 2003 and 03).
+YEAR = re.compile(r"^(?:19|20)(\d\d)$")
+
+
+def version_of(text):
+    """A version as numbers, so that 3 and 3.0 are one version and 3.10 is not 3.1."""
+    numbers = [int(part) for part in text.split(".")]
+    last = max((i for i, number in enumerate(numbers) if number), default=0)
+    return tuple(numbers[: last + 1])
+
+
+def token_value(found):
+    """What a size or version token means, apart from how it is written: 8B and 8.0B are one size, 1.5B and 1500M
+    are one size, v2 and 2 are one version, 2014 and 14 (or 2003 and 03) are one year."""
+    if found["times"]:
+        return "size", int(found["times"]) * Fraction(found["each"]) * SIZE_UNITS[found["unit0"].lower()]
+    if found["size"]:
+        return "size", Fraction(found["size"]) * SIZE_UNITS[found["unit"].lower()]
+    return "version", version_of(YEAR.sub(r"\1", found["v"] or found["bare"]))
+
+
+def size_version_splits(name):
+    """[(value, rest)] for each size or version token in the name: what the token means, and the name without it."""
+    text = str(name)
+    return [
+        (token_value(found), loose(text[: found.start()] + " " + text[found.end() :]))
+        for found in SIZE_OR_VERSION.finditer(text)
+    ]
+
+
+def sibling_versions(a, b):
+    """Whether two names differ only in a size or version: 'Llama-3.2-1B' and 'Llama-3.2-8B', 'GPT-4' and 'GPT-5'.
+
+    Dropping one such token from each leaves the same words, and the two tokens mean different things. A letter or a
+    suffix is a different difference ('GPT-4' and 'GPT-4o', 'Llama-3.2-1B' and 'Llama-3.2-1B-Instruct'), so those
+    are still held for a decision, as are names whose tokens mean the same ('8B' and '8 B', '1.5B' and '1500M',
+    'Claude 3' and 'Claude 3.0'): one thing written twice. A known miss: a version written without its dot ('GPT-3.5'
+    and 'GPT-35', 'Qwen2.5' and 'Qwen25') reads as two versions, since '35' could as well be a version of its own.
+    """
+    splits_b = size_version_splits(b)
+    return any(
+        rest_a and rest_a == rest_b and value_a != value_b
+        for value_a, rest_a in size_version_splits(a)
+        for value_b, rest_b in splits_b
+    )
+
+
+def apart(entity, new):
+    """The ways the data tells two entities of one type apart, so that a similar name alone is no reason to hold
+    them: {'ids'} when an id that settles a pair conflicts, {'versions'} when their names differ only in a size or
+    version and the type has versions of its own. For papers only different arXiv ids conflict (a preprint and its
+    published version have one DOI each), and for authors nothing does, as Semantic Scholar splits one person across
+    profiles."""
+    found = set()
+    if is_paper(entity) and is_paper(new):
+        if different_papers(entity, new):
+            found.add("ids")
+    elif entity["type"] not in SPLIT_IDS and SETTLING_IDS.intersection(conflicting_ids(entity, new)):
+        found.add("ids")
+    if entity["type"] in VERSIONED and sibling_versions(entity["name"], new["name"]):
+        found.add("versions")
+    return found
+
+
 def judged(entity, new):
     """(reasons, strong) for a possible duplicate.
 
     A shared external id is the strongest evidence there is, so it is always strong. A conflicting id only weakens
     a match on the name, so two people named 'Wei Zhang' with different Semantic Scholar ids are held for a
-    decision, not refused. Two papers with different arXiv ids are different works, so a similar name alone is no
-    reason to hold them. The same name or alias still is, as the graph allows a shared name only when marked distinct.
+    decision, not refused. A similar name alone is no reason to hold two entities that `apart()` tells apart, such as
+    two papers with different arXiv ids or two models whose names differ only in a size. The same name or alias still
+    is, as the graph allows a shared name only when marked distinct.
     """
     reasons = match_reasons(new, entity)
-    if reasons and all(r.startswith("similar name") for r in reasons) and different_papers(entity, new):
+    if reasons and all(r.startswith("similar name") for r in reasons) and apart(entity, new):
         return [], False
     conflicts = conflicting_ids(entity, new)
     strong = any(r.startswith("same id") for r in reasons) or ("same name" in reasons and not conflicts)
@@ -794,6 +920,68 @@ def cmd_stats(args):
     return 0
 
 
+def paper_counts(entities, relations):
+    """How many papers each entity is linked to, in either direction, by id. An entity with none counts 0."""
+    papers = {entity["id"] for entity in entities if entity["type"] == "paper"}
+    linked: dict[str, set] = {}
+    for relation in relations:
+        for one, other in ((relation["from"], relation["to"]), (relation["to"], relation["from"])):
+            if other in papers:
+                linked.setdefault(one, set()).add(other)
+    return Counter({key: len(value) for key, value in linked.items()})
+
+
+def listed(entities, relations, kind=None, paper=None):
+    """The entities of a type, or those linked to a paper, or both, the most linked to papers first, then by name. The
+    papers linked to a paper are its citations, not what it gave, so they are left out unless the type asks for them."""
+    found = [entity for entity in entities if kind in (None, entity["type"])]
+    if paper:
+        near = {other for _, _, _, other in neighbours(relations, paper["id"])}
+        found = [entity for entity in found if entity["id"] in near and (kind or entity["type"] != "paper")]
+    counts = paper_counts(entities, relations)
+    by_name = sorted(found, key=lambda entity: (entity["name"].casefold(), entity["id"]))
+    return sorted(by_name, key=lambda entity: counts[entity["id"]], reverse=True)  # stable, so ties stay by name
+
+
+def listing_line(entity, papers):
+    aliases = labels(entity)[1:]
+    return (
+        f"{entity['id']}  {entity['name']}"
+        + (f"  (also {', '.join(aliases)})" if aliases else "")
+        + f"  [{count(papers, 'paper')}]"
+    )
+
+
+def print_type_counts(entities):
+    print(f"{count(len(entities), 'entity', 'entities')}; list --type TYPE shows the ones of a type")
+    for name, number in sorted(Counter(entity["type"] for entity in entities).items()):
+        print(f"  {name}: {number}")
+
+
+def print_listed(found, counts, everything):
+    """The lines of list, cut after LIST_SHOWN of them unless everything is asked for, so a type with hundreds of
+    entities, such as authors, doesn't flood the context."""
+    shown = found if everything else found[:LIST_SHOWN]
+    for entity in shown:
+        print(listing_line(entity, counts[entity["id"]]))
+    if not found:
+        print("no entities match")
+    if found[len(shown) :]:
+        print(f"... and {len(found) - len(shown)} more; add --paper or search to narrow, or --all to list every one")
+
+
+def cmd_list(args):
+    entities, relations = checked_load(args.data)
+    if not (args.type or args.paper):
+        print_type_counts(entities)
+        return 0
+    paper = resolve(entities, args.paper) if args.paper else None
+    if paper and paper["type"] != "paper":
+        raise GraphError(f"{paper['id']} is not a paper: --paper takes a paper")
+    print_listed(listed(entities, relations, args.type, paper), paper_counts(entities, relations), args.all)
+    return 0
+
+
 def standing_note(entity):
     """A paper's saved citation count and when it was checked, so a paper list can reuse it without a request."""
     standing = entity.get("standing")
@@ -1001,34 +1189,73 @@ def checked_link(first, rel, second, source, status):
     return start, rel, end
 
 
-def first_link(args, entities, new):
-    """The (start, rel, end) of the link that add saves with the new entity, or None for a paper added alone.
+class LinkAction(argparse.Action):
+    """Collect every --link-to and --link-from of add in one list, in the order they were given, each as
+    (whether the link starts at the new entity, *the two values given)."""
 
-    Every entity but a paper needs one, so nothing is saved with no link to where it came from. A paper may wait in
-    the reading list until it is read.
-    """
-    if args.link_to and args.link_from:
-        raise GraphError("give one first link: --link-to or --link-from, not both")
-    if not (args.link_to or args.link_from):
-        if new["type"] in MAY_STAND_ALONE:
-            return None
-        raise GraphError(
-            f"a new {new['type']} needs its first link, such as {FIRST_LINK_EXAMPLE.get(new['type'], PROPOSED)},"
-            " with --source and --status. Link it to the paper it came from"
-        )
-    if not (args.source and args.status):
-        raise GraphError("the first link needs --source and --status, as link does")
-    rel, first, second = first_link_ends(args, entities, new)
-    return checked_link(first, rel, second, args.source, args.status)
+    from_new = False
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, [*(getattr(namespace, self.dest) or []), (self.from_new, *values)])
 
 
-def first_link_ends(args, entities, new):
-    """The relation and the two entities of add's first link, in the order the link runs."""
-    rel, other = args.link_to or args.link_from[::-1]
+class LinkToAction(LinkAction):
+    from_new = True
+
+
+def per_link(values, count, flag):
+    """One value for each of count links, in the order the links were given. One value never stands for several
+    links: a status or a source that fits one link says too much about another."""
+    if not values:
+        raise GraphError("every link needs --source and --status, as link does")
+    if len(values) not in (count,):
+        raise GraphError(f"give {flag} once for each of the {count} links, in order; it was given {len(values)} times")
+    return values
+
+
+def refuse_repeats(links):
+    """Refuse a link given twice, which could carry two sources or two statuses: give it once, with the one to keep."""
+    seen = set()
+    for made in links:
+        if made[:3] in seen:
+            raise GraphError(f"{' '.join(made[:3])} is given twice; give it once, with the source and status to keep")
+        seen.add(made[:3])
+
+
+def without_links(new):
+    """What add saves when it is given no link: nothing for a paper, which may wait in the reading list until it is
+    read, and a refusal for any other entity, so that nothing is saved without a link to where it came from."""
+    if new["type"] in MAY_STAND_ALONE:
+        return []
+    raise GraphError(
+        f"a new {new['type']} needs its first link, such as {FIRST_LINK_EXAMPLE.get(new['type'], PROPOSED)},"
+        " with --source and --status. Link it to the paper it came from"
+    )
+
+
+def one_link(entities, new, link, source, status):
+    """(start, rel, end, source, status) of one --link-to or --link-from of the new entity, after its checks."""
+    from_new, one, two = link
+    rel, other = (one, two) if from_new else (two, one)
     if rel not in RELATION_TYPES:
         raise GraphError(f"unknown relation {rel!r}: use one of {', '.join(sorted(RELATION_TYPES))}")
-    ends = (new, resolve(entities, other)) if args.link_to else (resolve(entities, other), new)
-    return rel, *ends
+    ends = (new, resolve(entities, other)) if from_new else (resolve(entities, other), new)
+    return (*checked_link(ends[0], rel, ends[1], source, status), source, status)
+
+
+def links_of(args, entities, new):
+    """Every link that add saves with the new entity, as (start, rel, end, source, status). Empty for a paper added
+    alone.
+
+    Each link takes its own --source and --status, in the order given. All are checked before anything is saved.
+    """
+    given = args.links or []
+    if not given:
+        return without_links(new)
+    sources, statuses = per_link(args.source, len(given), "--source"), per_link(args.status, len(given), "--status")
+    found = [one_link(entities, new, link, *rest) for link, *rest in zip(given, sources, statuses)]
+    refuse_repeats(found)
+    return found
 
 
 def report_possible_duplicates(found):
@@ -1045,8 +1272,8 @@ def report_possible_duplicates(found):
 def cmd_add(args):
     entities, relations = checked_load(args.data)
     new = new_entity(args, entities)
-    first = first_link(args, entities, new)  # before the duplicate check, so a wrong link is found on the first try
-    if args.no_authors and first and first[:2] == (new["id"], "authored-by"):
+    links = links_of(args, entities, new)  # before the duplicate check, so a wrong link is found on the first try
+    if args.no_authors and any(made[:2] == (new["id"], "authored-by") for made in links):
         raise GraphError("a paper added with its author needs no --no-authors; leave it out")
     found = candidates(entities, new)
     # Counts only, for the debug log: many --distinct right after a hold can mean candidates marked in bulk.
@@ -1065,11 +1292,9 @@ def cmd_add(args):
     taken = next((entity for entity in entities if entity["id"] == new["id"]), None)
     if taken:  # only an explicit --slug can be taken: a generated id is always free
         raise GraphError(f"{new['id']} is already used by {taken['name']!r}; pick another --slug")
-    if first:
-        start, rel, end = first
-        link(relations, start, rel, end, args.source, args.status)
+    saved = [made for made in links if link(relations, *made)]
     save(args.data, entities + [new], relations)
-    print(f"added {new['id']}" + (f" and linked {' '.join(first)}" if first else ""))
+    print(f"added {new['id']}" + (" and linked " + "; ".join(" ".join(made[:3]) for made in saved) if saved else ""))
     return 0
 
 
@@ -1568,6 +1793,12 @@ def build_parser():
     search_cmd.add_argument("text")
     search_cmd.set_defaults(func=cmd_search)
 
+    list_cmd = commands.add_parser("list", help="list entities by type, or those linked to a paper")
+    list_cmd.add_argument("--type", choices=sorted(ENTITY_TYPES), help="only entities of this type")
+    list_cmd.add_argument("--paper", help="only entities linked to this paper: id, name, or alias")
+    list_cmd.add_argument("--all", action="store_true", help=f"list every entity, not the first {LIST_SHOWN}")
+    list_cmd.set_defaults(func=cmd_list)
+
     neighbours_cmd = commands.add_parser("neighbours", help="show an entity's connections")
     neighbours_cmd.add_argument("entity", help="id, name, or alias")
     neighbours_cmd.add_argument("--depth", type=int, default=1)
@@ -1611,13 +1842,34 @@ def build_parser():
     add_cmd.add_argument("--slug", help="id after the type prefix; default: made from the name")
     entity_fields(add_cmd)
     add_cmd.add_argument(
-        "--link-to", nargs=2, metavar=("REL", "ENTITY"), help="first link, from the new entity: NEW REL ENTITY"
+        "--link-to",
+        nargs=2,
+        action=LinkToAction,
+        dest="links",
+        metavar=("REL", "ENTITY"),
+        help="a link from the new entity: NEW REL ENTITY; repeat for more",
     )
     add_cmd.add_argument(
-        "--link-from", nargs=2, metavar=("ENTITY", "REL"), help="first link, to the new entity: ENTITY REL NEW"
+        "--link-from",
+        nargs=2,
+        action=LinkAction,
+        dest="links",
+        metavar=("ENTITY", "REL"),
+        help="a link to the new entity: ENTITY REL NEW; repeat for more",
     )
-    add_cmd.add_argument("--source", help="the first link's source, such as ARXIV:2401.00001, section 3")
-    add_cmd.add_argument("--status", choices=sorted(STATUSES), help="the first link's status")
+    add_cmd.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        help="a link's source, such as ARXIV:2401.00001, section 3: once for each link, in the order of the links",
+    )
+    add_cmd.add_argument(
+        "--status",
+        action="append",
+        default=[],
+        choices=sorted(STATUSES),
+        help="a link's status: once for each link, in the order of the links",
+    )
     add_cmd.set_defaults(func=cmd_add)
 
     update_cmd = commands.add_parser("update", help="add aliases, ids, or details to an entity")

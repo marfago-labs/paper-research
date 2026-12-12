@@ -188,7 +188,7 @@ other command still loads the graph.
 |---|---|
 | A verified or reported relation's source names a document. | `link` and `add` refuse one that doesn't. |
 | A relation joins the types its row allows. | `link` and `add` refuse other types, and say which types fit. |
-| Every entity but a paper has at least one relation. | `add` saves it with its first link. `unlink` and `remove` warn about any entity they leave with none. |
+| Every entity but a paper has at least one relation. | `add` saves it with its links, in one save. `unlink` and `remove` warn about any entity they leave with none. |
 | Every paper has an `authored-by` relation or a `no_authors` reason. | `add` and `read` save the authors, and `update --no-authors` records the reason. `validate` shows each reason so it can be checked. |
 
 A paper may have no relations at all: it can wait in the reading list until it is read.

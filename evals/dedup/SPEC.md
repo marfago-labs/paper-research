@@ -120,16 +120,23 @@ hyphen or zero-width space), and another of its names in brackets (`Deep Graph I
 
 ### Hand-written pairs
 
-`data/hand-pairs.jsonl` holds what the public sources can't give, in two kinds of its own, so that the figures of the
+`data/hand-pairs.jsonl` holds what the public sources can't give, in kinds of their own, so that the figures of the
 other kinds stay as they were. They have the format of section 2, are read with the other pairs, and are not rebuilt.
 
 | Kind | Label | Existing → new | Source |
 |---|---|---|---|
 | hand look-alike | different | a name the check held for a decision → the new name it was held against, such as `SWE-Bench Verified` → `CaP-Bench`, eight benchmarks → `MT-Bench`, and `Rowan Tevik` against 13 authors | Names that a graph held and that the check had to keep apart, written by hand. Their Semantic Scholar ids were not recorded, so the author pairs carry placeholder ids that differ, as real ones do. Twelve more author pairs have invented names and ids that differ |
-| two profiles | same | one person under two Semantic Scholar profiles → ids that differ | Invented names (`Marta Example`), since no real person should be named to say the profile was split |
+| two profiles | same | one person under two Semantic Scholar profiles → ids that differ (held, as the ids rule leaves authors out) | Invented names (`Marta Example`), since no real person should be named to say the profile was split |
+| sibling | different | names that differ only in a size or a version → the other one, such as `Llama-3.2-1B` → `Llama-3.2-8B`, `GPT-4` → `GPT-5`, `Mixtral-8x7B` → `Mixtral-8x22B`, `Qwen3-0.6B` → `Qwen2-0.6B` | Model, dataset, method and tool names |
+| version spelling | same | one size, version or setting written two ways → the other, such as `Llama 8B` → `Llama 8.0B`, `1.5B` → `1500M`, `Claude 3` → `Claude 3.0`, `MMLU 5-shot` → `MMLU 0-shot`, `Llama Two` → `Llama 2` | Model and dataset names |
+| id spelling | same | one id written two ways → the other, such as `S2:123` and `123`, a GitHub address and `owner/repo` | Invented names and ids |
+| two ids | same | one tool, model or person under two ids that differ, such as a tool that moved repository | Invented names and ids |
+| shared id | same | one id the same and another that differs | Invented names and ids |
 
-The look-alike pairs hold what a change to the similarity should stop asking about. The two-profile pairs are the cost
-of not holding a similar name whose ids conflict: they must still be asked about. Each group of pairs that share a name
+The look-alike pairs hold what a change to the similarity should stop asking about, and the sibling pairs what the
+size and version rule should let through. The two-id pairs are the cost of not holding a similar name whose ids conflict: with that rule they are added as new.
+The two-profile pairs stay held, as authors are left out of the rule until split profiles are counted in a real graph. The version-spelling, id-spelling and shared-id pairs are
+the cost the rules must not have: they must stay asked about or refused under every setting. Each group of pairs that share a name
 is in one split, as below.
 
 ### Split
@@ -160,6 +167,11 @@ pairs without changing `graph.py`. A setting that wins is adopted by editing `gr
 
 - `--threshold`: the similarity threshold, `graph.SIMILARITY` (0.5 today). Several values give one report each.
 - `--alias-rule ask|refuse`: what a name equal to an alias does (ask today; refuse is the change of section 5).
+- `--apart none|ids|versions|both`: which similar names are let through because the data tells the two apart: `ids`, an
+  arXiv, Semantic Scholar, ORCID, GitHub or Hugging Face id that differs (for papers, a different arXiv id; a DOI that
+  differs is no evidence); `versions`, names that differ only in a size or a version, for a model, dataset, tool or
+  method. `none` holds them all, as before the change; `graph.py` lets both through, so `both` is the default. The sweep
+  always uses the rules `graph.py` ships, since the threshold is chosen with them.
 - `--strict`: exit 1 when a known-alias or messy pair is added as a new entity, naming each (section 6).
 
 With more than one setting, the report also lists the pairs whose outcome changed from the first setting, in both
@@ -180,10 +192,10 @@ added. It is chosen on dev and confirmed on test, so it isn't tuned to the pairs
 follows the look-alike rules, so the choice inherits their bias.
 
 **Where the rule stands.** At the 5% limit the rule picks 0.45 on dev (24 of 500 missed, 4.8%), but 0.45 misses 27 of
-500 (5.4%) on test, and it asks needlessly on 328 look-alike pairs on dev against 300 at 0.5. The threshold in `graph.py`,
-0.5, misses 26 of 500 (5.2%) on dev and 30 of 500 (6.0%) on test. The two intervals almost coincide (3.2 to 7.0% against
-3.6 to 7.5% on dev), so 0.45 is no better, only different. **0.5 stays**, with the limit not met, until a change to how
-names are compared moves the whole curve; the rule is then applied again on dev and confirmed on test.
+500 (5.4%) on test, and it asks needlessly on 317 look-alike pairs on dev against 289 at 0.5. The threshold in
+`graph.py`, 0.5, misses 26 of 500 (5.2%) on dev and 30 of 500 (6.0%) on test. The two intervals almost coincide (3.2 to
+7.0% against 3.6 to 7.5% on dev), so 0.45 is no better, only different. **0.5 stays**, with the limit not met, until a
+change to how names are compared moves the whole curve; the rule is then applied again on dev and confirmed on test.
 
 ### Examples
 
