@@ -302,6 +302,9 @@
       .join("");
   }
 
+  // Days between the last fact in user-facts.md and the newest paper, pin or insight before the page says so.
+  const QUIET_DAYS = 2;
+
   // The HTML for the four recap views, and the counts shown in the tabs.
   function buildRecap(data) {
     const known = new Set(data.papers.map((p) => p.id));
@@ -320,6 +323,10 @@
     const graphNote = data.graph.error
       ? `<p class="warning">The graph can't be shown: ${esc(data.graph.error)}</p>`
       : "";
+    const quiet =
+      data.lastFact && data.lastFact.days >= QUIET_DAYS
+        ? `<p class="warning">Papers, pins or insights were added up to ${esc(data.lastFact.activity)}, but the last fact in user-facts.md is from ${esc(data.lastFact.date)}, ${data.lastFact.days} days earlier. Ask Claude to log what you have said or done since.</p>`
+        : "";
     const gaps =
       gapList(
         "Needs graph extraction",
@@ -340,7 +347,7 @@
         view(
           "activity",
           "Activity",
-          `<div class="stats">${stats}</div>${graphNote}${gaps}<section>${renderActivity(data, known)}</section>`,
+          `<div class="stats">${stats}</div>${graphNote}${quiet}${gaps}<section>${renderActivity(data, known)}</section>`,
         ) +
         view("papers", "Papers", renderPapers(data)) +
         view("insights", "Insights", renderInsights(data, known)) +

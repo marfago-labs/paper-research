@@ -45,3 +45,28 @@ Feature: A recap page that shows what has been done so far
     When the recap page is refreshed
     Then the Activity tab does not list "Paper A" under "Needs graph extraction"
     And the Activity tab counts 1 read in part
+
+  Scenario: Claude is told when papers were added but no fact was logged for days
+    Given a workspace just set up by init
+    And the fact log holds a fact from 2026-11-01
+    And the reading list holds "Paper A" added on 2026-11-04
+    When the turn ends
+    Then Claude is told to refresh the recap and log the questions
+    And Claude is told the newest fact is from 2026-11-01, 3 days before the newest paper
+    When the recap page is refreshed
+    Then the Activity tab says the last fact is from 2026-11-01, 3 days earlier
+
+  Scenario Outline: A gap of a day, a break with nothing added, or a mistyped date is not reported
+    Given a workspace just set up by init
+    And the fact log holds a fact from 2026-11-01
+    And <setup>
+    When the turn ends
+    Then Claude is not told about a gap in the facts
+    When the recap page is refreshed
+    Then the Activity tab says nothing about the last fact
+
+    Examples:
+      | setup                                                  |
+      | the reading list holds "Paper A" added on 2026-11-02   |
+      | the reading list holds "Paper A" added on 2026-10-20   |
+      | the reading list holds "Paper A" added on 2099-01-01   |

@@ -38,6 +38,7 @@ Z = 1.96  # 95%
 SWEEP = [round(0.30 + 0.05 * step, 2) for step in range(13)]  # 0.30 to 0.90
 LIMIT = 0.05  # of similar-name pairs the chosen threshold may miss
 ALIAS_RULES = ("ask", "refuse")
+APART = ("none", "ids", "versions", "both")  # which similar names are not held: see exempt()
 ALIAS = "same name as an alias"
 EXAMPLES = 3  # changed pairs shown per kind and change
 # What counts as bad, by the pair's label.
@@ -150,20 +151,33 @@ def prepare(pair, use_ids):
         "held": bool(reasons),
         "alias": ALIAS in reasons and not graph.conflicting_ids(existing, new),
         "score": graph.similarity(existing["name"], new["name"]),
+        "apart": graph.apart(existing, new),
     }
 
 
-def outcome(prepared, threshold, alias_rule):
+def exempt(prepared, apart):
+    """Whether a pair held for a similar name alone is let through: the data tells the two apart by a rule the setting
+    has on (ids that conflict, names that differ only in a size or version). 'none' lets nothing through."""
+    rules = {"none": set(), "ids": {"ids"}, "versions": {"versions"}, "both": {"ids", "versions"}}[apart]
+    return bool(prepared["apart"] & rules)
+
+
+def outcome(prepared, threshold, alias_rule, apart="both"):
     """refuse, ask, or add for a prepared pair. The alias rule 'refuse' treats a name equal to an alias like an equal
-    name (unless the ids conflict); the threshold decides only between ask and add."""
+    name (unless the ids conflict); the threshold decides only between ask and add, and `apart` lets a similar name
+    through when the data tells the two apart (a pair held for any other reason is still asked)."""
     if prepared["strong"] or (alias_rule == "refuse" and prepared["alias"]):
         return "refuse"
-    return "ask" if prepared["held"] or prepared["score"] >= threshold else "add"
+    if prepared["held"]:
+        return "ask"
+    if prepared["score"] >= threshold:
+        return "add" if exempt(prepared, apart) else "ask"
+    return "add"
 
 
-def settings_of(thresholds, rules):
-    """Every (threshold, alias rule) to try, the first of each first."""
-    return list(itertools.product(thresholds, rules))
+def settings_of(thresholds, rules, aparts=("both",)):
+    """Every (threshold, alias rule, apart) to try, the first of each first."""
+    return list(itertools.product(thresholds, rules, aparts))
 
 
 def replay(pairs, settings):
@@ -210,7 +224,7 @@ def by_kind_and_type(pairs, outcomes):
 
 
 def setting_name(setting):
-    return f"threshold {setting[0]}, alias rule {setting[1]}"
+    return f"threshold {setting[0]}, alias rule {setting[1]}, apart {setting[2]}"
 
 
 def report_run(pairs, outcomes, run, setting):
@@ -362,6 +376,13 @@ def parse_args(argv):
     parser.add_argument(
         "--alias-rule", choices=ALIAS_RULES, nargs="+", default=["ask"], help="what a name equal to an alias does"
     )
+    parser.add_argument(
+        "--apart",
+        choices=APART,
+        nargs="+",
+        default=["both"],
+        help="which similar names are let through: those with conflicting ids, those that differ in a size or version",
+    )
     parser.add_argument("--sweep", action="store_true", help="the curve of missed duplicates and needless asks")
     parser.add_argument(
         "--limit", type=float, default=LIMIT, help="missed duplicates allowed when choosing (default %(default)s)"
@@ -405,7 +426,7 @@ def main(argv=None):
     if every is None:
         return 2
     by_split = {split: [pair for pair in every if pair["split"] == split] for split in ("dev", "test")}
-    settings = settings_of(args.threshold or [graph.SIMILARITY], args.alias_rule)
+    settings = settings_of(args.threshold or [graph.SIMILARITY], args.alias_rule, args.apart)
     pairs = by_split[args.split]
     results = replay(pairs, settings)
     text, data = build_report(pairs, settings, args.split, results)

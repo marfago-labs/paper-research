@@ -29,7 +29,7 @@ This workspace is where the user finds, reads, and discusses papers, and keeps w
 
 Do this in every interaction. The end of a session can't be detected, so never save it for later.
 
-- **Stated or observed fact:** add it to `research/user-facts.md` in the same turn. This includes questions about papers and ideas, but not workspace setup questions. Mention a new preference in one line, and log questions silently.
+- **Stated or observed fact:** add it to `research/user-facts.md` in the same turn. This includes questions about papers and ideas. Questions about the plugin itself or its setup may be skipped, but a stated preference or way of working is always logged, whatever the topic, including when the session is about debugging, testing the plugin, or a release. Mention a new preference in one line, and log questions silently.
 - **Inferred fact:** propose it in one line in the same reply, and save it only if the user agrees. Don't repeat a proposal they declined or ignored.
 - **Lasting facts:** when a stated or agreed fact changes the user's interests, preferences, or way of working, propose the change to `research/profile.md` as a one-line diff in the same turn, and save it only after the user approves.
 - **Facts from papers:** these go in `research/pins.md`, not `research/user-facts.md`.

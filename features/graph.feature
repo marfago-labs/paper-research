@@ -7,27 +7,37 @@ Feature: A knowledge graph that stays trustworthy as it grows
     Given an empty graph
 
   Scenario: A possible duplicate is held until someone decides, and the decision is remembered
-    Given the graph has a dataset "Terminal-Bench 2.1"
+    Given the graph has a dataset "Terminal-Bench"
     And the graph holds a paper "Paper X" with id "paper:2401.00003"
-    When I run graph add --type dataset --name "Terminal-Bench 2.0" --link-from paper:2401.00003 evaluates-on --source "ARXIV:2401.00003, section 4" --status verified
+    When I run graph add --type dataset --name "Terminal-Bench Lite" --link-from paper:2401.00003 evaluates-on --source "ARXIV:2401.00003, section 4" --status verified
     Then the command exits with code 3
     And the error mentions "possible duplicates"
-    And the error mentions "dataset:terminal-bench-2-1"
+    And the error mentions "dataset:terminal-bench"
     And the graph has 0 relations
-    When I run graph add --type dataset --name "Terminal-Bench 2.0" --distinct "Terminal-Bench 2.1" --link-from paper:2401.00003 evaluates-on --source "ARXIV:2401.00003, section 4" --status verified
+    When I run graph add --type dataset --name "Terminal-Bench Lite" --distinct "Terminal-Bench" --link-from paper:2401.00003 evaluates-on --source "ARXIV:2401.00003, section 4" --status verified
     Then the command succeeds
-    And the graph has the relation "paper:2401.00003" evaluates-on "dataset:terminal-bench-2-0"
+    And the graph has the relation "paper:2401.00003" evaluates-on "dataset:terminal-bench-lite"
     When I run graph dupes
     Then the output mentions "no likely duplicates"
+
+  Scenario: An entity is added with all its links in one command, and a wrong link saves nothing
+    Given the graph holds a paper "Paper X" with id "paper:2401.00003"
+    And the graph has a tool "Gridkit"
+    When I run graph add --type model --name "Vexel-7B" --link-from paper:2401.00003 proposes --link-to uses Gridkit --source "ARXIV:2401.00003, Table 2" --source "ARXIV:2401.00003, section 3" --status verified --status inferred
+    Then the command succeeds
+    And the graph has the relation "paper:2401.00003" proposes "model:vexel-7b"
+    And the relation "model:vexel-7b" uses "tool:gridkit" is inferred from "ARXIV:2401.00003, section 3"
+    When I run graph add --type model --name "Vexel-13B" --link-from paper:2401.00003 proposes --link-from paper:2401.00003 cites --source "ARXIV:2401.00003, Table 2" --source "ARXIV:2401.00003, section 3" --status verified --status inferred
+    Then the command exits with code 1
+    And the error mentions "can't link paper:2401.00003 cites model:vexel-13b"
+    And the graph has 2 relations
 
   Scenario: What a paper's extraction holds can be listed, so what is missing shows, and each model version is its own entity
     Given the graph holds a paper "Paper X" with id "paper:2401.00003"
     When I run graph add --type model --name "Qwen3-32B" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
     Then the command succeeds
+    # Two sizes of one model differ only in a size, so the second is added without a question.
     When I run graph add --type model --name "Qwen3-235B" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
-    Then the command exits with code 3
-    And the error mentions "model:qwen3-32b"
-    When I run graph add --type model --name "Qwen3-235B" --distinct "Qwen3-32B" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
     Then the command succeeds
     When I run graph neighbours "Paper X"
     Then the output mentions "Qwen3-32B"
@@ -37,6 +47,21 @@ Feature: A knowledge graph that stays trustworthy as it grows
     Then the command succeeds
     When I run graph neighbours "Paper X"
     Then the output mentions "Llama-3-8B"
+
+  Scenario: What the graph holds can be listed by type or by paper without a name to search for
+    Given the graph holds a paper "Paper X" with id "paper:2401.00003"
+    And the graph holds a paper "Paper Y" with id "paper:2401.00004"
+    When I run graph add --type dataset --name "Terminal-Bench Lite" --link-from paper:2401.00003 evaluates-on --source "ARXIV:2401.00003, section 4" --status verified
+    Then the command succeeds
+    When I run graph link paper:2401.00004 evaluates-on "Terminal-Bench Lite" --source "ARXIV:2401.00004, section 5" --status verified
+    Then the command succeeds
+    When I run graph list
+    Then the output mentions "dataset: 1"
+    When I run graph list --type dataset
+    Then the output mentions "Terminal-Bench Lite  [2 papers]"
+    When I run graph list --paper "Paper X"
+    Then the output mentions "dataset:terminal-bench-lite"
+    And the output does not mention "Paper Y"
 
   Scenario: A paper that only another paper builds on is still listed as not extracted, and its links point at it
     Given the graph holds a paper "Paper X" with id "paper:2401.00003"
@@ -144,3 +169,39 @@ Feature: A knowledge graph that stays trustworthy as it grows
     And I run graph validate
     Then the command succeeds
     And the output mentions "OK: 3 entities"
+
+  Scenario Outline: Names that differ only in a size or a version are added without asking, and any other difference is still held
+    Given the graph has a <type> "<existing>"
+    And the graph holds a paper "Paper X" with id "paper:2401.00003"
+    When I run graph add --type <type> --name "<new>" --link-from paper:2401.00003 uses --source "ARXIV:2401.00003, Table 2" --status verified
+    Then the command <result>
+
+    Examples:
+      | type    | existing         | new                       | result                                                |
+      | model   | Llama-3.2-1B     | Llama-3.2-3B              | succeeds                                              |
+      | model   | Llama-3.2-3B     | Llama-3.2-8B              | succeeds                                              |
+      | model   | Mixtral-8x7B     | Mixtral-8x22B             | succeeds                                              |
+      | model   | GPT-4            | GPT-5                     | succeeds                                              |
+      | model   | GPT-4            | GPT-4o                    | exits with code 3                                     |
+      | model   | Llama-3.2-1B     | Llama-3.2-1B-Instruct     | exits with code 3                                     |
+      | model   | Llama 8B         | Llama 8.0B                | exits with code 3                                     |
+      | model   | Llama 3          | Llama Three               | exits with code 3                                     |
+      | dataset | MMLU 5-shot      | MMLU 0-shot               | exits with code 3                                     |
+
+  Scenario: Two tools whose ids conflict are added without asking when only the name is similar, and asked about when the name is the same
+    Given the graph holds a paper "Paper X" with id "paper:2401.00003"
+    When I run graph add --type tool --name "Gridwalk" --id github=org/gridwalk --link-from paper:2401.00003 proposes --source "ARXIV:2401.00003, §3" --status verified
+    Then the command succeeds
+    When I run graph add --type tool --name "Gridwalker" --id github=org/gridwalker --link-from paper:2401.00003 proposes --source "ARXIV:2401.00003, §3" --status verified
+    Then the command succeeds
+    When I run graph add --type tool --name "Gridwalk" --id github=other/gridwalk --link-from paper:2401.00003 proposes --source "ARXIV:2401.00003, §3" --status verified
+    Then the command exits with code 3
+    And the error mentions "different github id"
+
+  Scenario: Authors with different Semantic Scholar ids are still asked about, as one person can have two profiles
+    Given the graph holds a paper "Paper X" with id "paper:2401.00003"
+    When I run graph add --type author --name "Wei Zhang" --id s2=300000001 --link-from paper:2401.00003 authored-by --source "Semantic Scholar" --status verified
+    Then the command succeeds
+    When I run graph add --type author --name "Wei Zheng" --id s2=300000002 --link-from paper:2401.00003 authored-by --source "Semantic Scholar" --status verified
+    Then the command exits with code 3
+    And the error mentions "similar name"

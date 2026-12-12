@@ -384,3 +384,40 @@ def run_evaluation_committed(context):
 @when('I run the evaluation with the pairs files "{first}" and "{second}"')
 def run_evaluation_two(context, first, second):
     context.run_script("evaluate", ["--pairs", first, second])
+
+
+@given("the fact log holds a fact from {day}")
+def fact_from(context, day):
+    with open(research(context) / "user-facts.md", "a", encoding="utf-8") as handle:
+        handle.write(f"{day} | preference | stated | Prefers short answers\n")
+
+
+@given('the reading list holds "{title}" added on {day}')
+def reading_list_row_on(context, title, day):
+    row = f"| {day} | {title} | ARXIV:2611.00099 | read | - | test | A summary. |\n"
+    with open(research(context) / "papers.md", "a", encoding="utf-8") as handle:
+        handle.write(row)
+
+
+@then("Claude is told the newest fact is from {day}, {days:d} days before the newest paper")
+def told_the_gap(context, day, days):
+    reason = json.loads(context.result.out)["reason"]
+    assert f"The newest fact in user-facts.md is from {day}, {days} days before the newest paper" in reason, reason
+
+
+@then("Claude is not told about a gap in the facts")
+def not_told_the_gap(context):
+    answer = json.loads(context.result.out)
+    assert answer["decision"] == "block" and "days before the newest paper" not in answer["reason"], answer
+
+
+@then("the Activity tab says the last fact is from {day}, {days:d} days earlier")
+def page_names_the_gap(context, day, days):
+    html = recap_html(context)
+    assert f"the last fact in user-facts.md is from {day}, {days} days earlier" in html, html[:800]
+
+
+@then("the Activity tab says nothing about the last fact")
+def page_silent(context):
+    html = recap_html(context)
+    assert "last fact in user-facts.md" not in html, html[:800]

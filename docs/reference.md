@@ -19,11 +19,12 @@ python <skills>/graph/scripts/graph.py [--data FOLDER] COMMAND ...
 | `validate` | Checks the graph files. It also lists any verified link whose source names no document, any link between entity types its relation can't join, any entity other than a paper with no links, and any paper with no `authored-by` link and no `--no-authors` reason, and exits with 1 if there is one. It also shows each paper that gives a reason instead of authors, with the first 200 characters of the reason, so a weak one such as "unknown" is seen. |
 | `stats` | Counts entities and relations by type. |
 | `search TEXT` | Finds entities whose id, name, note, or alias contains the text. A paper with a saved standing also shows its citation count and the date it was checked. |
+| `list [--type TYPE] [--paper PAPER] [--all]` | Lists entities without a name to search for. With no option, it counts the entities of each type. `--type` lists the entities of a type, and `--paper` the entities linked to a paper (not the papers it cites, unless `--type paper`). Each line gives the id, the name, the other names and the number of papers the entity is linked to, the most linked first. After 50 lines it says how many more there are, and `--all` lists them. |
 | `neighbours ENTITY [--depth N]` | Lists connections within N steps (default 1), with their sources and status. |
 | `path A B` | Shows the shortest chain of connections between two entities, ignoring direction. |
 | `dupes` | Lists pairs of entities that might be duplicates. |
 | `islands` | Lists papers with only author, citation, or insight connections, and none that start from the paper: a link that points at it, such as another paper building on it, doesn't extract it. |
-| `add --type TYPE --name NAME [options]` | Adds an entity after checking for duplicates, with its first link. Every type but a paper needs one: `--link-from` or `--link-to`, with `--source` and `--status`. |
+| `add --type TYPE --name NAME [options]` | Adds an entity after checking for duplicates, with its links. Every type but a paper needs at least one: `--link-from` or `--link-to`, with `--source` and `--status`. |
 | `update ENTITY [options]` | Adds aliases, ids, a url, a note, a reason it has no authors, or a distinct mark to an entity. |
 | `link START REL END --source TEXT --status STATUS` | Adds a relation. If it already exists with a weaker status, it takes the new status and source, such as a `reported` link once the original study is checked; otherwise nothing changes, so a link is never downgraded. It refuses a relation between entity types it can't join, such as a concept `authored-by` an author; the types each relation joins are listed in the [graph schema](graph-schema.md#relation-types). |
 | `unlink START REL END` | Removes one relation. It warns about an entity other than a paper that is left with no links. |
@@ -47,9 +48,9 @@ An `ENTITY` is an id, a name, or an alias. If a name matches more than one entit
 | `--url`, `--note` | Optional details. |
 | `--no-authors REASON` | Why a paper has no author to record, such as an anonymous submission. `validate` then doesn't ask for its authors. Only a paper with no authors takes it, and a reason with no visible character is refused. It is dropped when the paper gets an author. |
 | `--distinct ENTITY` | Confirms the new entity is different from this possible duplicate. Repeat for more. |
-| `--link-from ENTITY REL` | The first link, from another entity to the new one: `ENTITY REL NEW`, such as the paper that proposes it. `add` only. |
-| `--link-to REL ENTITY` | The first link, from the new entity to another one: `NEW REL ENTITY`, such as an insight `derived-from` a paper. `add` only. |
-| `--source`, `--status` | The first link's source and status, with the same rules as `link`. `add` only. |
+| `--link-from ENTITY REL` | A link from another entity to the new one: `ENTITY REL NEW`, such as the paper that proposes it. Repeat it, or mix it with `--link-to`, for more links. `add` only. |
+| `--link-to REL ENTITY` | A link from the new entity to another one: `NEW REL ENTITY`, such as an insight `derived-from` a paper. Repeat it for more links. `add` only. |
+| `--source`, `--status` | The links' source and status, with the same rules as `link`. Give one of each for every link, in the order the links are given, so one value never stands for several links. Any other count, or a link given twice, is refused before anything is saved. `add` only. |
 
 **Options for `link`:** `REL` is one of `authored-by`, `builds-on`, `cites`, `compared-with`, `contradicts`, `derived-from`, `evaluates-on`, `proposes`, `related-to`, `uses`. `--status` is `verified`, `reported`, or `inferred`. A `verified` or `reported` link's `--source` must start with a document: an `ARXIV:` or `DOI:` id, a `paper:` id followed by a comma and a place in it, a link, or `Semantic Scholar`. Anything else is refused, including a reason that only mentions an id, so a reason in prose goes with `inferred`.
 

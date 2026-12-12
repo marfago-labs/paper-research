@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -86,11 +87,11 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(graph.SIMILARITY, 0.5)  # the override is undone
 
     def test_outcome_by_threshold_and_alias_rule(self):
-        near = {"strong": False, "held": False, "alias": False, "score": 0.6}
+        near = {"strong": False, "held": False, "alias": False, "score": 0.6, "apart": set()}
         self.assertEqual([ev.outcome(near, t, "ask") for t in (0.5, 0.6, 0.7)], ["ask", "ask", "add"])
-        alias = {"strong": False, "held": True, "alias": True, "score": 0.0}
+        alias = {"strong": False, "held": True, "alias": True, "score": 0.0, "apart": set()}
         self.assertEqual((ev.outcome(alias, 0.5, "ask"), ev.outcome(alias, 0.5, "refuse")), ("ask", "refuse"))
-        held = {"strong": False, "held": True, "alias": False, "score": 0.0}
+        held = {"strong": False, "held": True, "alias": False, "score": 0.0, "apart": set()}
         self.assertEqual(ev.outcome(held, 0.9, "refuse"), "ask")  # only an alias match is refused by the rule
         self.assertEqual(ev.outcome({**near, "strong": True}, 0.9, "ask"), "refuse")
 
@@ -113,7 +114,7 @@ class Reports(unittest.TestCase):
 
     def test_tables_have_a_row_per_kind_and_per_kind_and_type(self):
         rows = pairs()
-        outcomes = ev.replay(rows, [(0.5, "ask")])["names only"][(0.5, "ask")]
+        outcomes = ev.replay(rows, [(0.5, "ask", "none")])["names only"][(0.5, "ask", "none")]
         text = ev.table(ev.by_kind(rows, outcomes), "kind")
         self.assertIn("| alias collision | 1 | - | 0.000 (0.000-0.793) 0/1 | 1.000 (0.207-1.000) 1/1 |", text)
         self.assertIn("| messy: case | 1 |", text)
@@ -121,9 +122,11 @@ class Reports(unittest.TestCase):
 
     def test_the_ids_run_and_the_names_only_run_differ_on_ids(self):
         rows = pairs()[:1] + pairs()[-1:]
-        results = ev.replay(rows, [(0.5, "ask")])
-        self.assertEqual(results["ids"][(0.5, "ask")], ["ask", "refuse"])  # orcids conflict; the same repository
-        self.assertEqual(results["names only"][(0.5, "ask")], ["refuse", "ask"])
+        results = ev.replay(rows, [(0.5, "ask", "none")])
+        self.assertEqual(
+            results["ids"][(0.5, "ask", "none")], ["ask", "refuse"]
+        )  # orcids conflict; the same repository
+        self.assertEqual(results["names only"][(0.5, "ask", "none")], ["refuse", "ask"])
 
     def test_changes_list_the_pairs_whose_outcome_changed(self):
         rows = pairs()
@@ -135,21 +138,21 @@ class Reports(unittest.TestCase):
         same = ev.report_changes(rows, results, "names only", settings[0], settings[0])
         self.assertIn("0 pairs changed", same)
         self.assertTrue(same.endswith("None."))
-        self.assertEqual(ev.settings_of([0.5, 0.6], ["ask"]), [(0.5, "ask"), (0.6, "ask")])
+        self.assertEqual(ev.settings_of([0.5, 0.6], ["ask"]), [(0.5, "ask", "both"), (0.6, "ask", "both")])
 
     def test_build_report_covers_every_run_and_setting(self):
         settings = ev.settings_of([0.5, 0.6], ["ask"])
         text, data = ev.build_report(pairs(), settings, "dev")
         for expected in (
             "## Duplicate detection, dev split",
-            "### ids, threshold 0.5, alias rule ask",
-            "### names only, threshold 0.6, alias rule ask",
-            "threshold 0.5, alias rule ask to threshold 0.6",
+            "### ids, threshold 0.5, alias rule ask, apart both",
+            "### names only, threshold 0.6, alias rule ask, apart both",
+            "threshold 0.5, alias rule ask, apart both to threshold 0.6",
         ):
             self.assertIn(expected, text)
         self.assertEqual(data["pairs"], 9)
         self.assertEqual(
-            sorted(data["settings"]["ids, threshold 0.5, alias rule ask"]["alias collision"]),
+            sorted(data["settings"]["ids, threshold 0.5, alias rule ask, apart both"]["alias collision"]),
             ["missed duplicates", "needless asks", "wrong merges"],
         )
 
@@ -227,7 +230,7 @@ class Running(unittest.TestCase):
     def test_main_uses_the_current_threshold_by_default_and_says_when_pairs_are_missing(self):
         folder = self.folder()
         _, printed = self.run_main("--pairs", folder / "pairs.jsonl")
-        self.assertIn(f"threshold {graph.SIMILARITY}, alias rule ask", printed)
+        self.assertIn(f"threshold {graph.SIMILARITY}, alias rule ask, apart both", printed)
         with contextlib.redirect_stderr(io.StringIO()) as said:
             code = ev.main(["--pairs", str(folder / "none.jsonl")])
         self.assertEqual(code, 2)
@@ -248,7 +251,9 @@ class Running(unittest.TestCase):
         self.assertEqual(code, 1)
         lines = said.getvalue().splitlines()
         self.assertEqual(len(lines), 2)  # once for each run, with ids and with names only
-        self.assertIn("missed: ids, threshold 0.5, alias rule ask: Zorbit -> Quentra (messy: case)", lines[0])
+        self.assertIn(
+            "missed: ids, threshold 0.5, alias rule ask, apart both: Zorbit -> Quentra (messy: case)", lines[0]
+        )
         self.assertIn("missed: names only, ", lines[1])
         self.assertIn("1 pairs.", printed)
 
@@ -376,7 +381,15 @@ class Running(unittest.TestCase):
 
     def test_the_hand_written_pairs_are_complete_and_labelled_as_their_kind_says(self):
         rows = ev.load_pairs(ev.HAND)
-        labels = {"hand look-alike": "different", "two profiles": "same"}
+        labels = {
+            "hand look-alike": "different",
+            "sibling": "different",
+            "two profiles": "same",
+            "version spelling": "same",
+            "id spelling": "same",
+            "two ids": "same",
+            "shared id": "same",
+        }
         self.assertEqual({row["kind"] for row in rows}, set(labels))
         for row in rows:
             self.assertEqual(row["label"], labels[row["kind"]], describe_pair(row))
@@ -392,7 +405,8 @@ class Running(unittest.TestCase):
         self.assertEqual([name for name, splits in sides.items() if len(splits) > 1], [])
 
     def test_every_hand_written_author_has_a_semantic_scholar_id_and_each_pair_has_two_that_differ(self):
-        authors = [row for row in ev.load_pairs(ev.HAND) if row["type"] == "author"]
+        kinds = ("hand look-alike", "two profiles")
+        authors = [row for row in ev.load_pairs(ev.HAND) if row["type"] == "author" and row["kind"] in kinds]
         self.assertGreaterEqual(len(authors), 30)
         for row in authors:
             ids = (row["existing"]["ids"].get("s2"), row["new"]["ids"].get("s2"))
@@ -425,7 +439,40 @@ class Running(unittest.TestCase):
         after = ev.by_kind(every, ev.replay(every, settings)["names only"][settings[0]])
         for kind, counts in before.items():
             self.assertEqual(after[kind], counts, kind)
-        self.assertEqual(set(after) - set(before), {"hand look-alike", "two profiles"})
+        self.assertEqual(
+            set(after) - set(before),
+            {"hand look-alike", "sibling", "two profiles", "version spelling", "id spelling", "two ids", "shared id"},
+        )
+
+    def outcomes_of(self, kind, apart):
+        rows = [row for row in ev.load_pairs(ev.HAND) if row["kind"] == kind]
+        settings = ev.settings_of([graph.SIMILARITY], ["ask"], [apart])
+        return {
+            run: Counter(found)
+            for run, found in ((run, ev.replay(rows, settings)[run][settings[0]]) for run in ev.RUNS)
+        }
+
+    def test_sibling_sizes_and_versions_are_asked_today_and_let_through_by_the_versions_rule(self):
+        self.assertEqual(self.outcomes_of("sibling", "none")["names only"], Counter(ask=15))
+        for apart in ("versions", "both"):
+            for run, found in self.outcomes_of("sibling", apart).items():
+                self.assertEqual(found, Counter(add=15), (apart, run))
+        for run, found in self.outcomes_of("sibling", "ids").items():
+            self.assertEqual(found, Counter(ask=15), run)
+
+    def test_no_rule_lets_the_same_thing_in_another_spelling_through_without_asking(self):
+        # The cost of a rule is a real duplicate added as new, so these must stay asked or refused under every setting.
+        for kind in ("version spelling", "id spelling", "shared id"):
+            for apart in ev.APART:
+                for run, found in self.outcomes_of(kind, apart).items():
+                    self.assertEqual(found["add"], 0, (kind, apart, run))
+
+    def test_the_cost_of_the_ids_rule_is_the_same_thing_under_ids_that_differ(self):
+        self.assertEqual(self.outcomes_of("two ids", "none")["ids"]["add"], 0)
+        self.assertEqual(self.outcomes_of("two ids", "versions")["ids"]["add"], 0)
+        self.assertGreater(self.outcomes_of("two ids", "ids")["ids"]["add"], 0)
+        # With names only there are no ids to conflict, so the rule changes nothing.
+        self.assertEqual(self.outcomes_of("two ids", "ids")["names only"]["add"], 0)
 
     def test_the_committed_pairs_load(self):
         found = ev.load_pairs(ev.PAIRS)

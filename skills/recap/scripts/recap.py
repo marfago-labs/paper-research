@@ -15,7 +15,7 @@ import json
 import re
 import sys
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 CODE_DIR = Path(__file__).resolve().parent
@@ -41,6 +41,8 @@ STOP_REASON = (
     "question and fact from this session that is not there yet, including those from turns that changed no files. "
     "Then refresh the page with the recap skill."
 )
+# Days between the newest fact and the newest paper, pin or insight before the Stop hook names the gap.
+QUIET_DAYS = 2
 PAPER_ID = re.compile(r"ARXIV:\d{4}\.\d{4,5}|DOI:10\.\d{4,9}/[^\s`,;)<]*[^\s`,;)<.]")
 
 
@@ -116,6 +118,39 @@ def parse_facts(text):
         if len(parts) > 3 and FACT_DATE.fullmatch(parts[0]):
             facts.append({"added": parts[0], "type": parts[1], "text": parts[3]})
     return facts
+
+
+def dated(items, today):
+    """The dates, as dates, of the items that have a real one that is not after today."""
+    found = []
+    for item in items:
+        try:
+            day = datetime.strptime(str(item.get("added") or ""), "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if day <= today:
+            found.append(day)
+    return found
+
+
+def last_fact(facts, others, today):
+    """The newest dated fact, and the whole days from it to the newest paper, pin or insight added after it.
+
+    None when no fact has a real date. A gap counts only when something else was added, so a break from the
+    workspace is not mistaken for facts that were never logged. A date after today, such as a mistyped year, is
+    ignored, or it would keep the gap open for good.
+    """
+    fact_dates = dated(facts, today)
+    if not fact_dates:
+        return None
+    newest = max(fact_dates)
+    other_dates = dated(others, today)
+    latest = max(other_dates) if other_dates else newest
+    return {
+        "date": newest.isoformat(),
+        "activity": max(latest, newest).isoformat(),
+        "days": max((latest - newest).days, 0),
+    }
 
 
 def load_graph(directory):
@@ -215,12 +250,15 @@ def build_data(research, now=None):
     collection_counts(papers, pins, insights)
     graph_data = load_graph(research / "graph")
     graph_status(papers, graph_data)
+    generated = now or datetime.now().strftime("%Y-%m-%d %H:%M")
+    facts = parse_facts(read_text(research / "user-facts.md"))
     return {
-        "generated": now or datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "generated": generated,
         "papers": papers,
         "pins": pins,
         "insights": insights,
-        "facts": parse_facts(read_text(research / "user-facts.md")),
+        "facts": facts,
+        "lastFact": last_fact(facts, papers + pins + insights, datetime.strptime(generated[:10], "%Y-%m-%d").date()),
         "graph": graph_data,
     }
 
@@ -259,6 +297,26 @@ def stop_decision(event):
     return stale, "the recap page is out of date" if stale else "the recap page is up to date"
 
 
+def quiet_note(research):
+    """A sentence naming a gap of QUIET_DAYS or more between the newest fact and the newest other item, or ''."""
+    try:
+        others = (
+            parse_papers(read_text(research / "papers.md"))
+            + parse_pins(read_text(research / "pins.md"))
+            + parse_insights(read_text(research / "insights.md"))
+        )
+        last = last_fact(parse_facts(read_text(research / "user-facts.md")), others, date.today())
+    except (OSError, ValueError):  # the note is extra: the stop works without it
+        return ""
+    if not last or last["days"] < QUIET_DAYS:
+        return ""
+    return (
+        f" The newest fact in user-facts.md is from {last['date']}, {last['days']} days before the newest paper, pin "
+        f"or insight ({last['activity']}). Log what the user stated or did since, including preferences and ways of "
+        "working, whatever the topic."
+    )
+
+
 def stop_hook(stdin):
     """Block the stop, once, when the recap is out of date in a paper workspace. Never fails the turn itself."""
     try:
@@ -272,7 +330,8 @@ def stop_hook(stdin):
         "recap", "stop_hook", folder=event_workspace(event), decision="block" if blocks else "pass", reason=why
     )
     if blocks:
-        print(json.dumps({"decision": "block", "reason": STOP_REASON}))
+        reason = STOP_REASON + quiet_note(event_workspace(event) / RESEARCH_DIR)
+        print(json.dumps({"decision": "block", "reason": reason}))
     return 0
 
 
