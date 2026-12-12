@@ -393,3 +393,51 @@ test("the dates in the quiet note are escaped", () => {
   assert.ok(!html.includes("<b>x</b>") && !html.includes("<i>y</i>"));
   assert.ok(html.includes("&lt;b&gt;x&lt;/b&gt;") && html.includes("&lt;i&gt;y&lt;/i&gt;"));
 });
+
+test("typeGroups lists the types largest first, and each type's entities by papers linked, then by name", () => {
+  const entity = (id, name) => ({ id, type: id.split(":")[0], name, aliases: [] });
+  const link = (from, to) => ({ from, rel: "uses", to, source: "S", status: "verified" });
+  const graph = {
+    entities: [
+      entity("paper:a", "Paper A"),
+      entity("paper:b", "Paper B"),
+      entity("dataset:z", "Zeta"),
+      entity("dataset:y", "alpha"),
+      entity("dataset:x", "X-Bench"),
+      entity("model:m", "M-7B"),
+      entity("tool:t", "Tool"),
+    ],
+    relations: [
+      link("paper:a", "dataset:x"),
+      link("paper:b", "dataset:x"),
+      link("paper:a", "dataset:x"),
+      link("dataset:z", "paper:a"),
+      link("tool:t", "dataset:y"),
+      link("paper:a", "paper:b"),
+    ],
+  };
+  const groups = lib.typeGroups(graph);
+  assert.deepEqual(
+    groups.map((g) => [g.type, g.count]),
+    [
+      ["dataset", 3],
+      ["paper", 2],
+      ["model", 1],
+      ["tool", 1],
+    ],
+  );
+  assert.deepEqual(groups[0].entities, [
+    { id: "dataset:x", name: "X-Bench", papers: 2 },
+    { id: "dataset:z", name: "Zeta", papers: 1 },
+    { id: "dataset:y", name: "alpha", papers: 0 },
+  ]);
+  assert.deepEqual(groups[1].entities, [
+    { id: "paper:a", name: "Paper A", papers: 1 },
+    { id: "paper:b", name: "Paper B", papers: 1 },
+  ]);
+  assert.deepEqual(groups[3].entities, [{ id: "tool:t", name: "Tool", papers: 0 }]);
+});
+
+test("typeGroups of a graph with no entities is empty", () => {
+  assert.deepEqual(lib.typeGroups({ entities: [], relations: [] }), []);
+});

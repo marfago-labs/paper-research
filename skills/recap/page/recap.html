@@ -119,6 +119,7 @@
   #cy { flex: 1; min-width: 0; }
   #details { width: 340px; overflow: auto; padding: 14px 16px; background: var(--g-panel); border-left: 1px solid var(--g-line); }
   #details h2 { font-size: 16px; margin: 0 0 2px; overflow-wrap: anywhere; }
+  #details summary { cursor: pointer; padding: 4px 0; }
   #details h3 { font-size: 12px; margin: 16px 0 6px; color: var(--g-muted); text-transform: uppercase; letter-spacing: .04em; }
   #graph-view .meta { color: var(--g-muted); overflow-wrap: anywhere; }
   #graph-view a { color: var(--g-accent); overflow-wrap: anywhere; }
@@ -294,13 +295,14 @@ function initGraph(GRAPH) {
     if (relayout) runLayout();
   }
 
+  // Select an entity, or nothing (null) to go back to the list of types.
   function select(id) {
     selected = id;
     document.getElementById("results").textContent = "";
     document.getElementById("search").value = "";
     refresh(Number(document.getElementById("focus").value) > 0);
     renderDetails();
-    if (Number(document.getElementById("focus").value) === 0) {
+    if (id && Number(document.getElementById("focus").value) === 0) {
       cy.animate({ center: { eles: cy.getElementById(id) }, duration: 150 });
     }
   }
@@ -320,6 +322,30 @@ function initGraph(GRAPH) {
     return item;
   }
 
+  // Before anything is selected: the types with their counts, each opening to the names of its entities, the most
+  // linked to papers first. A long type is cut, since a few hundred authors would bury the rest.
+  const TYPE_SHOWN = 50;
+  let openType = null; // the type the user had open, kept when the panel is drawn again
+  function renderTypes(panel) {
+    panel.append(element("h3", "", "Entities by type"));
+    typeGroups(GRAPH).filter(group => !hiddenTypes.has(group.type)).forEach(group => {
+      const box = element("details");
+      box.open = group.type === openType;
+      box.addEventListener("toggle", () => {
+        if (box.open) openType = group.type; else if (openType === group.type) openType = null;
+      });
+      box.append(element("summary", "", group.type + " (" + group.count + ")"));
+      group.entities.slice(0, TYPE_SHOWN).forEach(item => {
+        const button = element("button", "link", item.name);
+        button.type = "button";
+        button.addEventListener("click", () => select(item.id));
+        box.append(button);
+      });
+      if (group.count > TYPE_SHOWN) box.append(element("p", "meta", "... and " + (group.count - TYPE_SHOWN) + " more: search for the rest"));
+      panel.append(box);
+    });
+  }
+
   function renderDetails() {
     const panel = document.getElementById("details");
     panel.textContent = "";
@@ -328,9 +354,14 @@ function initGraph(GRAPH) {
         element("h2", "", "Select an entity"),
         element("p", "meta", "Click an entity or search for one to see its details, sources, and connections. Set Show to 1 or 2 steps to focus on what's around it.")
       );
+      renderTypes(panel);
       return;
     }
     const entity = byId.get(selected);
+    const back = element("button", "link", "← All entities");
+    back.type = "button";
+    back.addEventListener("click", () => select(null));
+    panel.append(back);
     panel.append(element("h2", "", entity.name), element("div", "meta", entity.type + " · " + entity.id));
     if (entity.aliases && entity.aliases.length) panel.append(element("div", "meta", "Also: " + entity.aliases.join(", ")));
     if (entity.note) panel.append(element("p", "", entity.note));
@@ -382,6 +413,7 @@ function initGraph(GRAPH) {
       input.addEventListener("change", () => {
         if (input.checked) hiddenTypes.delete(type); else hiddenTypes.add(type);
         refresh(true);
+        if (!selected) renderDetails();
       });
       const swatch = element("span", "swatch");
       swatch.style.background = COLOURS[type] || "#888";
@@ -391,6 +423,7 @@ function initGraph(GRAPH) {
   }
 
   cy.on("tap", "node", event => select(event.target.id()));
+  cy.on("tap", event => { if (event.target === cy) select(null); });
   document.getElementById("search").addEventListener("input", renderResults);
   document.getElementById("focus").addEventListener("change", () => refresh(true));
   document.getElementById("counts").textContent = GRAPH.entities.length + " entities · " + GRAPH.relations.length + " connections";
@@ -403,7 +436,7 @@ function initGraph(GRAPH) {
 
 // Recap view, built by recap-lib.js.
 const DATA = window.RECAP_DATA;
-const { esc, evidenceClass, hashName, buildRecap, renderPaperList } = window.RecapLib;
+const { esc, evidenceClass, hashName, typeGroups, buildRecap, renderPaperList } = window.RecapLib;
 
 function renderRecap() {
   const views = document.getElementById("recap-views");

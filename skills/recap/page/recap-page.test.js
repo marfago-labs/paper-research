@@ -47,7 +47,15 @@ function stubPage(hash, extra = {}) {
       elements.set(id, {
         id,
         innerHTML: "",
-        textContent: "",
+        get textContent() {
+          return this.text;
+        },
+        set textContent(value) {
+          this.text = value;
+          this.children = [];
+        },
+        text: "",
+        children: [],
         hidden: false,
         scrolled: false,
         dataset: { view: id === "graph-view" ? "graph" : id },
@@ -63,7 +71,9 @@ function stubPage(hash, extra = {}) {
           this.scrolled = true;
         },
         value: "0",
-        append() {},
+        append(...items) {
+          this.children.push(...items);
+        },
         addEventListener() {},
       });
     }
@@ -91,7 +101,20 @@ function stubPage(hash, extra = {}) {
     document: {
       getElementById: (id) => (id === "no-such-thing" ? null : element(id)),
       querySelectorAll: (selector) => (selector === "[data-view]" ? views : tabs),
-      createElement: () => ({ className: "", textContent: "", style: {}, append() {}, addEventListener() {} }),
+      createElement: (tag) => ({
+        tag,
+        className: "",
+        textContent: "",
+        style: {},
+        children: [],
+        handlers: {},
+        append(...items) {
+          this.children.push(...items);
+        },
+        addEventListener(type, fn) {
+          this.handlers[type] = fn;
+        },
+      }),
       createTextNode: (text) => ({ textContent: text }),
     },
     location: { hash },
@@ -210,7 +233,7 @@ const inThisRealm = (value) => {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inThisRealm(item)]));
 };
 
-function drawGraph(t, graph = GRAPH) {
+function drawPage(t, graph = GRAPH) {
   const drawn = [];
   const cytoscape = (config) => {
     const { elements, style, minZoom, maxZoom } = inThisRealm(config);
@@ -219,9 +242,11 @@ function drawGraph(t, graph = GRAPH) {
     return cy;
   };
   t.after(() => drawn.forEach((cy) => cy.destroy()));
-  loadPage("#graph", { data: { ...DATA, graph }, cytoscape });
-  return drawn[0];
+  const page = loadPage("#graph", { data: { ...DATA, graph }, cytoscape });
+  return { page, cy: drawn[0] };
 }
+
+const drawGraph = (t, graph = GRAPH) => drawPage(t, graph).cy;
 
 const ids = (nodes) => nodes.map((node) => node.id()).sort();
 const alwaysLabelled = (cy) => ids(cy.nodes().filter((node) => node.style("min-zoomed-font-size") === "0px"));
@@ -266,4 +291,137 @@ test("a graph with hostile names is drawn, and each label is the name as text", 
   assert.equal(cy.getElementById("paper:p").data("label"), "<b>alias</b>");
   cy.getElementById("concept:n0").emit("tap");
   assert.deepEqual(alwaysLabelled(cy), ["concept:n0"]);
+});
+
+test("before anything is selected the side panel lists the types with their counts, each opening to its names", (t) => {
+  const { page } = drawPage(t);
+  const panel = page.element("details");
+  assert.deepEqual(
+    panel.children.map((child) => [child.tag, child.textContent]),
+    [
+      ["h2", "Select an entity"],
+      ["p", panel.children[1].textContent],
+      ["h3", "Entities by type"],
+      ["details", ""],
+      ["details", ""],
+      ["details", ""],
+      ["details", ""],
+    ],
+  );
+  const groups = panel.children.filter((child) => child.tag === "details");
+  assert.deepEqual(
+    groups.map((group) => group.children[0].textContent),
+    ["concept (1)", "method (1)", "paper (1)", "tool (1)"],
+  );
+  assert.deepEqual(
+    groups[0].children.map((child) => [child.tag, child.textContent]),
+    [
+      ["summary", "concept (1)"],
+      ["button", "Concept B"],
+    ],
+  );
+});
+
+test("a name in the side panel selects its entity, and a long type is cut after 50 names", (t) => {
+  const entities = Array.from({ length: 53 }, (_, n) => ({
+    id: `author:a${String(n).padStart(2, "0")}`,
+    type: "author",
+    name: `Author ${String(n).padStart(2, "0")}`,
+    aliases: [],
+  }));
+  const { page, cy } = drawPage(t, { entities, relations: [], error: "" });
+  const group = page.element("details").children.find((child) => child.tag === "details");
+  assert.equal(group.children[0].textContent, "author (53)");
+  assert.equal(group.children.length, 1 + 50 + 1);
+  assert.equal(group.children[1].textContent, "Author 00");
+  assert.equal(group.children[50].textContent, "Author 49");
+  assert.equal(group.children[51].textContent, "... and 3 more: search for the rest");
+  group.children[2].handlers.click();
+  assert.deepEqual(ids(cy.nodes(".selected")), ["author:a01"]);
+  assert.equal(page.element("details").children[1].textContent, "Author 01");
+});
+
+test("a type of exactly 50 names is not cut", (t) => {
+  const entities = Array.from({ length: 50 }, (_, n) => ({
+    id: `tool:t${n}`,
+    type: "tool",
+    name: `T${n}`,
+    aliases: [],
+  }));
+  const { page } = drawPage(t, { entities, relations: [], error: "" });
+  const group = page.element("details").children.find((child) => child.tag === "details");
+  assert.equal(group.children.length, 1 + 50);
+});
+
+const groupsOf = (page) => page.element("details").children.filter((child) => child.tag === "details");
+const groupNames = (page) => groupsOf(page).map((group) => group.children[0].textContent);
+
+test("a selected entity has a way back to the list of types, and so does a tap on the background", (t) => {
+  const { page, cy } = drawPage(t);
+  groupsOf(page)[0].children[1].handlers.click();
+  assert.deepEqual(ids(cy.nodes(".selected")), ["concept:b"]);
+  const [back, heading] = page.element("details").children;
+  assert.deepEqual([back.tag, back.textContent, heading.textContent], ["button", "← All entities", "Concept B"]);
+  back.handlers.click();
+  assert.deepEqual(ids(cy.nodes(".selected")), []);
+  assert.deepEqual(groupNames(page), ["concept (1)", "method (1)", "paper (1)", "tool (1)"]);
+  groupsOf(page)[1].children[1].handlers.click();
+  assert.deepEqual(ids(cy.nodes(".selected")), ["method:c"]);
+  cy.getElementById("method:c").emit("tap");
+  assert.deepEqual(ids(cy.nodes(".selected")), ["method:c"], "a tap on a node does not go back");
+  cy.emit("tap");
+  assert.deepEqual(ids(cy.nodes(".selected")), []);
+  assert.equal(page.element("details").children[0].textContent, "Select an entity");
+});
+
+test("the type the user had open is still open after going back, and closing it forgets it", (t) => {
+  const { page } = drawPage(t);
+  assert.deepEqual(
+    groupsOf(page).map((group) => group.open),
+    [false, false, false, false],
+  );
+  const method = () => groupsOf(page)[1];
+  method().open = true;
+  method().handlers.toggle();
+  method().children[1].handlers.click();
+  page.element("details").children[0].handlers.click();
+  assert.deepEqual(
+    groupsOf(page).map((group) => group.open),
+    [false, true, false, false],
+  );
+  groupsOf(page)[0].open = true; // another type opens: the last one opened is the one kept
+  groupsOf(page)[0].handlers.toggle();
+  groupsOf(page)[1].open = false; // closing a type that is not the kept one changes nothing
+  groupsOf(page)[1].handlers.toggle();
+  groupsOf(page)[0].children[1].handlers.click();
+  page.element("details").children[0].handlers.click();
+  assert.deepEqual(
+    groupsOf(page).map((group) => group.open),
+    [true, false, false, false],
+  );
+  groupsOf(page)[0].open = false;
+  groupsOf(page)[0].handlers.toggle();
+  groupsOf(page)[0].children[1].handlers.click();
+  page.element("details").children[0].handlers.click();
+  assert.deepEqual(
+    groupsOf(page).map((group) => group.open),
+    [false, false, false, false],
+  );
+});
+
+test("a type hidden by the filter bar is left out of the list, and comes back when it is shown again", (t) => {
+  const { page } = drawPage(t);
+  const checkbox = (n) => page.element("filters").children[n].children[0];
+  const concept = checkbox(0);
+  concept.checked = false;
+  concept.handlers.change();
+  assert.deepEqual(groupNames(page), ["method (1)", "paper (1)", "tool (1)"]);
+  concept.checked = true;
+  concept.handlers.change();
+  assert.deepEqual(groupNames(page), ["concept (1)", "method (1)", "paper (1)", "tool (1)"]);
+  groupsOf(page)[0].children[1].handlers.click(); // while an entity is selected, the panel stays on it
+  const heading = page.element("details").children[1].textContent;
+  checkbox(3).checked = false;
+  checkbox(3).handlers.change();
+  assert.equal(page.element("details").children[1].textContent, heading);
 });
