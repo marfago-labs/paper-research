@@ -377,9 +377,9 @@ complexipy==9.0.0 \
     --hash=sha256:f962cce98779c415eae8a42cba7d7142506497db1a4b5e04c68fb03b52550164 \
     --hash=sha256:faa4dbe0d7120ce054c7429a1650abd65654106ed1143b9a2b4575feb2ba2b75
     # via -r requirements-dev.in
-cosmic-ray==8.9.0 \
-    --hash=sha256:3a37732939e1119e459c7b21f7ff6b62d0d1d0ff18ef2b9ea1e3e90e7e7829c6 \
-    --hash=sha256:632737cbb3ea3965634ef275abadaeabef6c61ba895d0f3eb796947f555904b9
+cosmic-ray==8.10.0 \
+    --hash=sha256:775b367a482b7ce368d3fce5ba26c0ba6c7370a03cf47a7785062529b5239fcf \
+    --hash=sha256:991c503589fac2ec40d850b7d94f741c635403b9efa4a6d144e77ace4f2703c4
     # via -r requirements-dev.in
 coverage==7.18.0 \
     --hash=sha256:019291ddc4e663c4e3c9ca2e93b4928333d117019c9760b827b287dd8f88e1c2 \
